@@ -179,6 +179,7 @@ func (m *pagerModel) unload() {
 func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 	path := m.currentDocument.localPath
 	note := m.currentDocument.Note
+	navigated := m.histIdx >= 0 && path != m.renderedPath
 
 	if m.pendingRestore == nil && !(path == "" && m.renderedPath == "") {
 		switch {
@@ -205,7 +206,8 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 	}
 	m.refreshContent()
 
-	if m.pendingRestore != nil {
+	hadRestore := m.pendingRestore != nil
+	if hadRestore {
 		pr := m.pendingRestore
 		m.pendingRestore = nil
 		m.selIdx = -1
@@ -221,6 +223,11 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 		if line, ok := m.anchors[slug]; ok {
 			m.viewport.SetYOffset(line)
 		}
+	} else if navigated && !hadRestore {
+		// A fresh navigation (link follow or a document opened from the
+		// listing) starts at the top; reloads of the same document keep
+		// their scroll offset.
+		m.viewport.SetYOffset(0)
 	}
 }
 

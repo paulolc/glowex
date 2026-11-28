@@ -175,6 +175,9 @@ func TestPagerFollowAndHistory(t *testing.T) {
 		t.Fatal("other.md link not found")
 	}
 	m.selIdx = idx
+	// Scroll first: a fresh navigation must start at the top, and going
+	// back must restore this offset.
+	m.viewport.SetYOffset(5)
 	cmd, ok := m.followSelected()
 	if !ok || cmd == nil {
 		t.Fatal("follow should return a command")
@@ -201,6 +204,9 @@ func TestPagerFollowAndHistory(t *testing.T) {
 	if m.histIdx != 1 || len(m.hist) != 2 {
 		t.Fatalf("history = idx %d len %d, want 1/2", m.histIdx, len(m.hist))
 	}
+	if m.viewport.YOffset() != 0 {
+		t.Fatalf("fresh navigation should start at the top, YOffset = %d", m.viewport.YOffset())
+	}
 
 	// Back: returns to bible-books.md.
 	cmd, ok = m.historyMove(-1)
@@ -216,6 +222,9 @@ func TestPagerFollowAndHistory(t *testing.T) {
 	}
 	if m.histIdx != 0 {
 		t.Fatalf("histIdx = %d, want 0", m.histIdx)
+	}
+	if m.viewport.YOffset() != 5 {
+		t.Fatalf("back should restore the scroll offset 5, got %d", m.viewport.YOffset())
 	}
 
 	// Forward again.
