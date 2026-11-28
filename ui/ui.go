@@ -9,7 +9,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/glow/v3/utils"
+	"github.com/paulolc/glowex/utils"
 	"github.com/charmbracelet/log"
 	"github.com/muesli/gitcha"
 )
@@ -240,7 +240,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 			return m, tea.Quit
 
-		case "left", "h", "delete":
+		case "h", "delete":
 			if m.state == stateShowDocument {
 				cmds = append(cmds, m.unloadDocument()...)
 				return m, tea.Batch(cmds...)
@@ -274,6 +274,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case contentRenderedMsg:
 		m.state = stateShowDocument
+
+	case exitPagerMsg:
+		// The pager's history is exhausted; return to the listing.
+		if m.state == stateShowDocument {
+			batch := m.unloadDocument()
+			return m, tea.Batch(batch...)
+		}
 
 	case localFileSearchFinished:
 		// Always pass these messages to the stash so we can keep it updated

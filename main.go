@@ -17,8 +17,8 @@ import (
 
 	"charm.land/glamour/v2"
 	"charm.land/glamour/v2/styles"
-	"charm.land/glow/v3/ui"
-	"charm.land/glow/v3/utils"
+	"github.com/paulolc/glowex/ui"
+	"github.com/paulolc/glowex/utils"
 	"github.com/caarlos0/env/v11"
 	"github.com/charmbracelet/log"
 	gap "github.com/muesli/go-app-paths"
@@ -39,6 +39,9 @@ var (
 	tui              bool
 	style            string
 	width            uint
+	configuredWidth  uint // width as configured, before terminal-size resolution (TUI column)
+	implicitLinks    bool
+	noParentDirname  string
 	showAllFiles     bool
 	showLineNumbers  bool
 	preserveNewLines bool
@@ -166,6 +169,9 @@ func validateStyle(style string) error {
 func validateOptions(cmd *cobra.Command) error {
 	// grab config values from Viper
 	width = viper.GetUint("width")
+	configuredWidth = width
+	implicitLinks = viper.GetBool("implicit_links")
+	noParentDirname = viper.GetString("no_parent_dirname")
 	mouse = viper.GetBool("mouse")
 	pager = viper.GetBool("pager")
 	tui = viper.GetBool("tui")
@@ -364,7 +370,15 @@ func runTUI(path string, content string) error {
 	cfg.Path = path
 	cfg.ShowAllFiles = showAllFiles
 	cfg.ShowLineNumbers = showLineNumbers
-	cfg.GlamourMaxWidth = width
+	// The TUI column is the configured width (default 80); the CLI print
+	// path keeps glow's terminal-resolved width (design F3).
+	if configuredWidth > 0 {
+		cfg.GlamourMaxWidth = configuredWidth
+	} else {
+		cfg.GlamourMaxWidth = 80
+	}
+	cfg.ImplicitLinks = implicitLinks
+	cfg.NoParentDirname = noParentDirname
 	cfg.EnableMouse = mouse
 	cfg.PreserveNewLines = preserveNewLines
 
@@ -429,6 +443,8 @@ func init() {
 	viper.SetDefault("style", "auto")
 	viper.SetDefault("width", 0)
 	viper.SetDefault("all", true)
+	viper.SetDefault("implicit_links", true)
+	viper.SetDefault("no_parent_dirname", ":NO_PARENT:")
 
 	rootCmd.AddCommand(configCmd, manCmd)
 }

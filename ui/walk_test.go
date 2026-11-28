@@ -1,0 +1,336 @@
+package ui
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+type pagerFixture struct {
+	dir  string
+	doc  string
+	body string
+}
+
+func makeCorpus(t *testing.T) pagerFixture {
+	t.Helper()
+	dir := t.TempDir()
+	write := func(rel, body string) string {
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	write("bible-books/Books of the Bible/Jeremiah.md", "# Jeremiah\n")
+	write("bible-books/Books of the Bible/Genesis.md", "# Genesis\n")
+	write("other.md", "# Other\n\nBack to [the index](bible-books.md).\n")
+
+	var sb strings.Builder
+	sb.WriteString("# Books of the Bible\n\n")
+	sb.WriteString("Jeremiah and Genesis are books. See [Other](other.md) and [Missing](missing.md).\n\n")
+	for i := 0; i < 30; i++ {
+		sb.WriteString("Filler line of prose with nothing to click.\n\n")
+	}
+	sb.WriteString("```\n")
+	sb.WriteString("diagram: Jeremiah | Genesis\n")
+	sb.WriteString("```\n\n")
+	sb.WriteString("End. [Top](#books-of-the-bible)\n")
+	doc := write("bible-books.md", sb.String())
+	return pagerFixture{dir: dir, doc: doc, body: sb.String()}
+}
+
+func renderPager(t *testing.T, f pagerFixture, w, h int) pagerModel {
+	t.Helper()
+	common := &commonModel{
+		cfg: Config{
+			GlamourEnabled:  true,
+			GlamourStyle:    "dark",
+			GlamourMaxWidth: 80,
+			ImplicitLinks:   true,
+		},
+		styles: newStyles(true),
+		width:  w,
+		height: h,
+		cwd:    f.dir,
+	}
+	m := newPagerModel(common)
+	m.currentDocument = markdown{localPath: f.doc, Note: "bible-books.md", Body: f.body}
+	m.setSize(w, h)
+	b, err := glamourRender(m, f.body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.onContentRendered(contentRenderedMsg{content: b.content, links: b.links, anchors: b.anchors})
+	return m
+}
+
+func TestPagerLinksFound(t *testing.T) {
+	f := makeCorpus(t)
+	m := renderPager(t, f, 80, 24)
+
+	dests := map[string]int{}
+	for _, l := range m.links {
+		dests[l.dest]++
+	}
+	want := map[string]int{
+		"bible-books/Books of the Bible/Jeremiah.md": 2, // prose + diagram
+		"bible-books/Books of the Bible/Genesis.md":  2,
+		"other.md":    1,
+		"missing.md":  1,
+		"#books-of-the-bible": 1,
+	}
+	for d, n := range want {
+		if dests[d] != n {
+			t.Errorf("dest %q count = %d, want %d (all: %v)", d, dests[d], n, dests)
+		}
+	}
+	// No appended destination remains in the visible text.
+	plain := buildPlainMap(m.cleanContent).plain
+	if strings.Contains(plain, "Other other.md") || strings.Contains(plain, "Jeremiah bible-books") {
+		t.Errorf("appended destination still visible in text")
+	}
+	if _, ok := m.anchors["books-of-the-bible"]; !ok {
+		t.Errorf("anchor for the H1 missing: %v", m.anchors)
+	}
+}
+
+func TestPagerWalkPageLocal(t *testing.T) {
+	f := makeCorpus(t)
+	// Short page: 10 rows -> 9 viewport lines.
+	m := renderPager(t, f, 80, 10)
+	if m.selIdx != -1 {
+		t.Fatalf("initial selIdx = %d, want -1", m.selIdx)
+	}
+	if !m.walkLink(1) {
+		t.Fatal("walkLink should consume the key when links exist")
+	}
+	if m.selIdx != 0 {
+		t.Fatalf("first walk selIdx = %d, want 0", m.selIdx)
+	}
+	// Walk until the selection stops advancing: at the last visible link
+	// the walk must scroll instead of selecting an off-screen link.
+	prevY := m.viewport.YOffset()
+	scrolled := false
+	for i := 0; i < 50; i++ {
+		before := m.selIdx
+		m.walkLink(1)
+		if m.viewport.YOffset() != prevY {
+			scrolled = true
+			if m.selIdx >= 0 && m.links[m.selIdx].firstLine() >= m.viewport.YOffset()+m.viewport.Height() {
+				t.Fatal("selected an off-screen link")
+			}
+			_ = before
+			break
+		}
+		if m.selIdx == before {
+			t.Fatal("walk neither selected nor scrolled")
+		}
+	}
+	if !scrolled {
+		t.Fatal("walk never scrolled at the page boundary")
+	}
+	// Walk back up: eventually selection returns to a visible link and
+	// scrolling up happens at the first visible link.
+	for i := 0; i < 200 && m.viewport.YOffset() > 0; i++ {
+		m.walkLink(-1)
+	}
+	if m.viewport.YOffset() != 0 {
+		t.Fatalf("after walking up, YOffset = %d, want 0", m.viewport.YOffset())
+	}
+}
+
+func TestPagerSelectionClearsOffPage(t *testing.T) {
+	f := makeCorpus(t)
+	m := renderPager(t, f, 80, 10)
+	m.walkLink(1)
+	if m.selIdx != 0 {
+		t.Fatalf("selIdx = %d", m.selIdx)
+	}
+	m.viewport.SetYOffset(m.viewport.YOffset() + 30)
+	m.pruneSelection()
+	if m.selIdx != -1 {
+		t.Fatalf("selection should clear off-page, got %d", m.selIdx)
+	}
+}
+
+func TestPagerFollowAndHistory(t *testing.T) {
+	f := makeCorpus(t)
+	m := renderPager(t, f, 80, 24)
+
+	// Select the explicit link to other.md and follow it.
+	idx := -1
+	for i, l := range m.links {
+		if l.dest == "other.md" {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		t.Fatal("other.md link not found")
+	}
+	m.selIdx = idx
+	cmd, ok := m.followSelected()
+	if !ok || cmd == nil {
+		t.Fatal("follow should return a command")
+	}
+	msg := cmd()
+	openMsg, ok := msg.(openDocMsg)
+	if !ok {
+		t.Fatalf("follow cmd produced %T, want openDocMsg", msg)
+	}
+	var cmd2 tea.Cmd
+	m, cmd2 = m.update(openMsg)
+	if cmd2 == nil {
+		t.Fatal("openDocMsg should trigger a render")
+	}
+	rendered := cmd2()
+	crm, ok := rendered.(contentRenderedMsg)
+	if !ok {
+		t.Fatalf("render produced %T", rendered)
+	}
+	m, _ = m.update(crm)
+	if filepath.Base(m.currentDocument.localPath) != "other.md" {
+		t.Fatalf("current doc = %q", m.currentDocument.localPath)
+	}
+	if m.histIdx != 1 || len(m.hist) != 2 {
+		t.Fatalf("history = idx %d len %d, want 1/2", m.histIdx, len(m.hist))
+	}
+
+	// Back: returns to bible-books.md.
+	cmd, ok = m.historyMove(-1)
+	if !ok || cmd == nil {
+		t.Fatal("history back should load the previous file")
+	}
+	msg = cmd()
+	openMsg = msg.(openDocMsg)
+	m, cmd2 = m.update(openMsg)
+	m, _ = m.update(cmd2())
+	if filepath.Base(m.currentDocument.localPath) != "bible-books.md" {
+		t.Fatalf("after back, doc = %q", m.currentDocument.localPath)
+	}
+	if m.histIdx != 0 {
+		t.Fatalf("histIdx = %d, want 0", m.histIdx)
+	}
+
+	// Forward again.
+	cmd, _ = m.historyMove(1)
+	msg = cmd()
+	m, cmd2 = m.update(msg.(openDocMsg))
+	m, _ = m.update(cmd2())
+	if filepath.Base(m.currentDocument.localPath) != "other.md" {
+		t.Fatalf("after forward, doc = %q", m.currentDocument.localPath)
+	}
+
+	// Back, then back again at the oldest entry: exit to the listing.
+	cmd, _ = m.historyMove(-1)
+	m, cmd2 = m.update(cmd().(openDocMsg))
+	m, _ = m.update(cmd2())
+	cmd, ok = m.historyMove(-1)
+	if !ok || cmd == nil {
+		t.Fatal("back at oldest entry should emit the exit command")
+	}
+	if _, isExit := cmd().(exitPagerMsg); !isExit {
+		t.Fatalf("expected exitPagerMsg, got %T", cmd())
+	}
+}
+
+func TestPagerFollowMissingAndAnchor(t *testing.T) {
+	f := makeCorpus(t)
+	m := renderPager(t, f, 80, 24)
+
+	for i, l := range m.links {
+		if l.dest == "missing.md" {
+			m.selIdx = i
+		}
+	}
+	cmd, ok := m.followSelected()
+	if !ok || cmd == nil {
+		t.Fatal("missing target should produce a status-message command")
+	}
+	if m.state != pagerStateStatusMessage {
+		t.Fatalf("state = %v, want status message", m.state)
+	}
+	m.state = pagerStateBrowse
+
+	// Anchor follow scrolls to the heading and pushes history.
+	for i, l := range m.links {
+		if l.dest == "#books-of-the-bible" {
+			m.selIdx = i
+		}
+	}
+	before := len(m.hist)
+	if _, ok := m.followSelected(); !ok {
+		t.Fatal("anchor follow not consumed")
+	}
+	if len(m.hist) != before+1 {
+		t.Fatalf("anchor jump should push history (%d -> %d)", before, len(m.hist))
+	}
+	if m.viewport.YOffset() != m.anchors["books-of-the-bible"] {
+		t.Fatalf("YOffset = %d, want anchor line %d", m.viewport.YOffset(), m.anchors["books-of-the-bible"])
+	}
+}
+
+func TestPagerCentredColumn(t *testing.T) {
+	f := makeCorpus(t)
+	// 120-col terminal, 80-col configured column: margin (120-80)/2 = 20.
+	m := renderPager(t, f, 120, 24)
+	lines := strings.Split(m.cleanContent, "\n")
+	diagramLine := -1
+	for i, ln := range lines {
+		plain := buildPlainMap(ln).plain
+		if strings.Contains(plain, "diagram:") {
+			diagramLine = i
+		}
+		if strings.TrimSpace(plain) == "" {
+			continue
+		}
+		if !strings.HasPrefix(plain, strings.Repeat(" ", 20)) {
+			t.Errorf("line %d lacks the 20-space margin: %q", i, plain)
+		}
+	}
+	if diagramLine < 0 {
+		t.Fatal("diagram line not found")
+	}
+	// Code and prose share a left edge: glamour's document margin (2)
+	// applies to both inside the 20-space centring margin, so text
+	// starts at column 22 for a prose line and the diagram line alike.
+	textCol := func(i int) int {
+		plain := buildPlainMap(lines[i]).plain
+		return len(plain) - len(strings.TrimLeft(plain, " "))
+	}
+	proseLine := -1
+	for i, ln := range lines {
+		if strings.Contains(buildPlainMap(ln).plain, "Jeremiah and Genesis are books") {
+			proseLine = i
+		}
+	}
+	if proseLine < 0 {
+		t.Fatal("prose line not found")
+	}
+	if textCol(diagramLine) != 22 || textCol(proseLine) != 22 {
+		t.Errorf("text columns: diagram %d, prose %d, want both 22", textCol(diagramLine), textCol(proseLine))
+	}
+}
+
+func TestPagerStatusBarShowsDestination(t *testing.T) {
+	f := makeCorpus(t)
+	m := renderPager(t, f, 80, 24)
+	m.walkLink(1)
+	view := m.View()
+	plain := buildPlainMap(view).plain
+	want := "1/" + itoa(len(m.links)) + "  " + m.links[0].dest
+	if !strings.Contains(plain, want) {
+		t.Errorf("status bar missing %q; view plain:\n%s", want, plain)
+	}
+	// The view must show the selected link in reverse video.
+	if !strings.Contains(m.viewport.View(), revVideoOn) {
+		t.Errorf("selected link not reverse-video highlighted")
+	}
+	_ = tea.KeyDown
+}

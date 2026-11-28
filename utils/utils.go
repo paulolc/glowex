@@ -71,6 +71,29 @@ func IsMarkdownFile(filename string) bool {
 	return false
 }
 
+// GlamourStyleForPager is GlamourStyle as used by the TUI pager, with one
+// change: the code block's own margin is removed, so code starts at the
+// same left edge as prose (the document margin still applies to both).
+// glowex's centred column depends on that shared edge (design F3). The
+// CLI print path keeps GlamourStyle unchanged.
+func GlamourStyleForPager(style string) glamour.TermRendererOption {
+	return func(tr *glamour.TermRenderer) error {
+		styleConfig, err := styleConfigFor(style, false)
+		if err != nil {
+			return err
+		}
+		if TextSizingEnabled() {
+			AddHeadingSizeMarkers(&styleConfig)
+		}
+		zero := uint(0)
+		styleConfig.CodeBlock.Margin = &zero
+		if err := glamour.WithStyles(styleConfig)(tr); err != nil {
+			return fmt.Errorf("glamour: error applying styles: %w", err)
+		}
+		return nil
+	}
+}
+
 // GlamourStyle returns a glamour.TermRendererOption based on the given style.
 func GlamourStyle(style string, isCode bool) glamour.TermRendererOption {
 	return func(tr *glamour.TermRenderer) error {

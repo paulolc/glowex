@@ -1,0 +1,510 @@
+package ui
+
+import (
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/paulolc/glowex/utils"
+	"github.com/yuin/goldmark/ast"
+)
+
+// This file implements glowex's implicit links (design F0): a string in a
+// document becomes a link when a markdown file of that name exists in the
+// directory that mirrors the document's heading tree.
+//
+// Opening <name>.md makes the sibling directory <name>/ the link root. A
+// position's section path is the chain of heading texts above it, one
+// component per heading level; a level with no heading is an orphan level
+// and takes the configured no-parent directory name. The candidate strings
+// for a section are the markdown file names (sans extension) in the
+// section's directory under the link root.
+
+// srcLink is a link found in the markdown source, before rendering.
+type srcLink struct {
+	text     string // the linked text, as it appears in the document
+	dest     string // destination as authored (for implicit links: path relative to the document's directory)
+	start    int    // byte offset of the text in the source
+	implicit bool
+}
+
+// headingInfo is a heading found in the markdown source.
+type headingInfo struct {
+	text  string
+	slug  string
+	start int // byte offset of the heading text in the source
+}
+
+// sourceAnalysis is everything the link pipeline needs from one parse of
+// the markdown source.
+type sourceAnalysis struct {
+	explicit []srcLink     // authored links (inline, reference, autolink)
+	headings []headingInfo // in document order
+
+	lines     []string   // source split into lines (no trailing \n)
+	lineStart []int      // byte offset of each line
+	headingLn map[int]bool
+	codeLn    map[int]bool
+	excluded  [][2]int   // byte ranges never implicitly matched (explicit link text, code spans, image alt text)
+	sectionOf []string   // section path key per line (components joined with \x00)
+	pathOf    map[string][]string
+}
+
+func isWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+// nodeText concatenates the plain text of an inline node's descendants.
+func nodeText(src []byte, n ast.Node) string {
+	var b strings.Builder
+	_ = ast.Walk(n, func(c ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch t := c.(type) {
+		case *ast.Text:
+			b.Write(t.Segment.Value(src))
+		case *ast.String:
+			b.Write(t.Value)
+		}
+		return ast.WalkContinue, nil
+	})
+	return b.String()
+}
+
+// nodeRange returns the byte range covered by an inline node's text
+// segments, or ok=false when the node carries no text.
+func nodeRange(n ast.Node) (int, int, bool) {
+	start, end := -1, -1
+	_ = ast.Walk(n, func(c ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		if t, ok := c.(*ast.Text); ok {
+			if start < 0 || t.Segment.Start < start {
+				start = t.Segment.Start
+			}
+			if t.Segment.Stop > end {
+				end = t.Segment.Stop
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	if start < 0 {
+		return 0, 0, false
+	}
+	return start, end, true
+}
+
+// slugify converts heading text to a GitHub-style anchor slug. Duplicate
+// slugs are disambiguated by githubSlugger.
+func slugify(text string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(text) {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_':
+			b.WriteRune(r)
+		case r == ' ':
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
+}
+
+type slugger struct{ seen map[string]int }
+
+func (s *slugger) slug(text string) string {
+	base := slugify(text)
+	if s.seen == nil {
+		s.seen = map[string]int{}
+	}
+	n := s.seen[base]
+	s.seen[base] = n + 1
+	if n == 0 {
+		return base
+	}
+	return base + "-" + itoa(n)
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var buf [8]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(buf[i:])
+}
+
+// fenceState tracks fenced code blocks while scanning source lines.
+func fenceMarker(line string) (byte, int, bool) {
+	i := 0
+	for i < len(line) && line[i] == ' ' && i < 4 {
+		i++
+	}
+	if i > 3 || i >= len(line) {
+		return 0, 0, false
+	}
+	c := line[i]
+	if c != '`' && c != '~' {
+		return 0, 0, false
+	}
+	n := 0
+	for i < len(line) && line[i] == c {
+		i++
+		n++
+	}
+	if n < 3 {
+		return 0, 0, false
+	}
+	return c, n, true
+}
+
+// analyzeSource parses the markdown source once and extracts explicit
+// links, headings, and the per-line classification implicit matching needs.
+func analyzeSource(source string) *sourceAnalysis {
+	src := []byte(source)
+	a := &sourceAnalysis{
+		headingLn: map[int]bool{},
+		codeLn:    map[int]bool{},
+	}
+	a.lines = strings.Split(source, "\n")
+	a.lineStart = make([]int, len(a.lines))
+	off := 0
+	for i, ln := range a.lines {
+		a.lineStart[i] = off
+		off += len(ln) + 1
+	}
+	lineOf := func(pos int) int {
+		i := sort.Search(len(a.lineStart), func(i int) bool { return a.lineStart[i] > pos }) - 1
+		if i < 0 {
+			return 0
+		}
+		return i
+	}
+
+	doc := markdownParser().Parser().Parse(textReader(src))
+
+	var stack []string // heading texts by level-1 index
+	slugs := &slugger{}
+	type headingAt struct {
+		line int
+		path []string
+	}
+	var headings []headingAt
+
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch t := n.(type) {
+		case *ast.Heading:
+			text := nodeText(src, t)
+			start, _, ok := nodeRange(t)
+			if !ok {
+				start = 0
+			}
+			ln := lineOf(start)
+			a.headingLn[ln] = true
+			// A setext heading's underline line is structure too.
+			if ln+1 < len(a.lines) && isSetextUnderline(a.lines[ln+1]) {
+				a.headingLn[ln+1] = true
+			}
+			for len(stack) < t.Level-1 {
+				stack = append(stack, "")
+			}
+			stack = stack[:t.Level-1]
+			stack = append(stack, text)
+			path := make([]string, len(stack))
+			copy(path, stack)
+			headings = append(headings, headingAt{line: ln, path: path})
+			a.headings = append(a.headings, headingInfo{
+				text:  text,
+				slug:  slugs.slug(text),
+				start: start,
+			})
+		case *ast.Link:
+			text := nodeText(src, t)
+			if start, end, ok := nodeRange(t); ok && text != "" {
+				a.explicit = append(a.explicit, srcLink{
+					text:  text,
+					dest:  string(t.Destination),
+					start: start,
+				})
+				a.excluded = append(a.excluded, [2]int{start, end})
+			}
+		case *ast.AutoLink:
+			u := string(t.URL(src))
+			if start, end, ok := nodeRange(t); ok && u != "" {
+				a.explicit = append(a.explicit, srcLink{
+					text:  u,
+					dest:  u,
+					start: start,
+				})
+				a.excluded = append(a.excluded, [2]int{start, end})
+			}
+		case *ast.CodeSpan:
+			if start, end, ok := nodeRange(t); ok {
+				a.excluded = append(a.excluded, [2]int{start, end})
+			}
+		case *ast.Image:
+			if start, end, ok := nodeRange(t); ok {
+				a.excluded = append(a.excluded, [2]int{start, end})
+			}
+		case *ast.FencedCodeBlock, *ast.CodeBlock:
+			if segs := t.Lines(); segs != nil {
+				for i := 0; i < segs.Len(); i++ {
+					seg := segs.At(i)
+					for ln := lineOf(seg.Start); ln <= lineOf(max(seg.Start, seg.Stop-1)); ln++ {
+						a.codeLn[ln] = true
+					}
+				}
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+
+	// Fenced code blocks: the AST's Lines() cover content lines only, so
+	// classify fence lines (and be robust for fences the parser treated
+	// differently) with a line scan.
+	inFence := false
+	var fenceChar byte
+	var fenceLen int
+	for i, ln := range a.lines {
+		if c, n, ok := fenceMarker(ln); ok {
+			if !inFence {
+				inFence, fenceChar, fenceLen = true, c, n
+				a.codeLn[i] = true
+				continue
+			}
+			if c == fenceChar && n >= fenceLen {
+				inFence = false
+				a.codeLn[i] = true
+				continue
+			}
+		}
+		if inFence {
+			a.codeLn[i] = true
+		}
+	}
+
+	// Section path per line: the path of the most recent heading at or
+	// before the line. Heading lines themselves carry the new path but are
+	// excluded from matching separately.
+	a.sectionOf = make([]string, len(a.lines))
+	a.pathOf = map[string][]string{"": nil}
+	cur := ""
+	hi := 0
+	for i := range a.lines {
+		for hi < len(headings) && headings[hi].line <= i {
+			p := headings[hi].path
+			cur = strings.Join(p, "\x00")
+			a.pathOf[cur] = p
+			hi++
+		}
+		a.sectionOf[i] = cur
+	}
+
+	sort.Slice(a.excluded, func(i, j int) bool { return a.excluded[i][0] < a.excluded[j][0] })
+	return a
+}
+
+func isSetextUnderline(line string) bool {
+	t := strings.TrimSpace(line)
+	if t == "" {
+		return false
+	}
+	c := t[0]
+	if c != '=' && c != '-' {
+		return false
+	}
+	for i := 1; i < len(t); i++ {
+		if t[i] != c {
+			return false
+		}
+	}
+	return true
+}
+
+// candidatesForDir returns the match strings (file name sans extension)
+// and their as-authored destinations for one section directory.
+func candidatesForDir(dir string, relPrefix string) map[string]string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	out := map[string]string{}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		ext := filepath.Ext(name)
+		if ext == "" || !utils.IsMarkdownFile(name) {
+			continue
+		}
+		stem := strings.TrimSuffix(name, ext)
+		if stem == "" {
+			continue
+		}
+		out[stem] = relPrefix + name
+	}
+	return out
+}
+
+// scanImplicitLinks finds implicit links in the source of the document at
+// docPath ("" disables the feature: implicit links need a file on disk).
+func scanImplicitLinks(a *sourceAnalysis, source, docPath, noParentDirname string) []srcLink {
+	if docPath == "" || a == nil {
+		return nil
+	}
+	docDir := filepath.Dir(docPath)
+	base := filepath.Base(docPath)
+	rootName := strings.TrimSuffix(base, filepath.Ext(base))
+	linkRoot := filepath.Join(docDir, rootName)
+	if info, err := os.Stat(linkRoot); err != nil || !info.IsDir() {
+		return nil
+	}
+
+	// Candidate sets per section path key, resolved lazily.
+	candCache := map[string]map[string]string{}
+	candidates := func(key string) map[string]string {
+		if c, ok := candCache[key]; ok {
+			return c
+		}
+		path := a.pathOf[key]
+		parts := make([]string, len(path))
+		for i, p := range path {
+			if p == "" {
+				parts[i] = noParentDirname
+			} else {
+				parts[i] = p
+			}
+		}
+		dir := linkRoot
+		rel := rootName
+		for _, p := range parts {
+			dir = filepath.Join(dir, p)
+			rel += "/" + p
+		}
+		c := candidatesForDir(dir, rel+"/")
+		candCache[key] = c
+		return c
+	}
+
+	var out []srcLink
+	for i, ln := range a.lines {
+		if a.headingLn[i] {
+			continue
+		}
+		cands := candidates(a.sectionOf[i])
+		if len(cands) == 0 {
+			continue
+		}
+		// Longest candidate first, so overlapping names resolve to the
+		// longest match.
+		names := make([]string, 0, len(cands))
+		for name := range cands {
+			names = append(names, name)
+		}
+		sort.Slice(names, func(x, y int) bool {
+			if len(names[x]) != len(names[y]) {
+				return len(names[x]) > len(names[y])
+			}
+			return names[x] < names[y]
+		})
+
+		intervals := allowedIntervals(a, i, ln)
+		for _, iv := range intervals {
+			text := ln[iv[0]:iv[1]]
+			baseOff := a.lineStart[i] + iv[0]
+			pos := 0
+			for pos < len(text) {
+				matched := false
+				for _, name := range names {
+					if !strings.HasPrefix(text[pos:], name) {
+						continue
+					}
+					end := pos + len(name)
+					if pos > 0 {
+						r, _ := utf8.DecodeLastRuneInString(text[:pos])
+						if isWordRune(r) {
+							continue
+						}
+					}
+					if end < len(text) {
+						r, _ := utf8.DecodeRuneInString(text[end:])
+						if isWordRune(r) {
+							continue
+						}
+					}
+					out = append(out, srcLink{
+						text:     name,
+						dest:     cands[name],
+						start:    baseOff + pos,
+						implicit: true,
+					})
+					pos = end
+					matched = true
+					break
+				}
+				if !matched {
+					_, size := utf8.DecodeRuneInString(text[pos:])
+					pos += size
+				}
+			}
+		}
+	}
+	return out
+}
+
+// allowedIntervals returns the byte intervals of a line that implicit
+// matching may scan: the whole line for code lines; for prose lines, the
+// line minus excluded ranges (explicit link text, code spans, image alt).
+func allowedIntervals(a *sourceAnalysis, lineIdx int, ln string) [][2]int {
+	start := a.lineStart[lineIdx]
+	end := start + len(ln)
+	if a.codeLn[lineIdx] {
+		return [][2]int{{0, len(ln)}}
+	}
+	var out [][2]int
+	cur := start
+	for _, ex := range a.excluded {
+		if ex[1] <= start {
+			continue
+		}
+		if ex[0] >= end {
+			break
+		}
+		if ex[0] > cur {
+			out = append(out, [2]int{cur - start, min(ex[0], end) - start})
+		}
+		cur = max(cur, ex[1])
+		if cur >= end {
+			break
+		}
+	}
+	if cur < end {
+		out = append(out, [2]int{cur - start, end - start})
+	}
+	return out
+}
+
+// collectLinks merges explicit and implicit source links in document
+// order.
+func collectLinks(a *sourceAnalysis, source, docPath string, implicitEnabled bool, noParentDirname string) []srcLink {
+	links := make([]srcLink, 0, len(a.explicit))
+	links = append(links, a.explicit...)
+	if implicitEnabled {
+		links = append(links, scanImplicitLinks(a, source, docPath, noParentDirname)...)
+	}
+	sort.SliceStable(links, func(i, j int) bool { return links[i].start < links[j].start })
+	return links
+}

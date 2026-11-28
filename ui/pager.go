@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -10,7 +11,7 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/glamour/v2"
-	"charm.land/glow/v3/utils"
+	"github.com/paulolc/glowex/utils"
 	"charm.land/lipgloss/v2"
 	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/log"
@@ -29,9 +30,30 @@ const (
 var pagerHelpHeight int
 
 type (
-	contentRenderedMsg string
-	reloadMsg          struct{}
+	contentRenderedMsg struct {
+		content string
+		links   []docLink
+		anchors map[string]int
+	}
+	reloadMsg struct{}
 )
+
+// exitPagerMsg asks the top-level model to return to the file listing.
+// The pager emits it when history-back is pressed at the oldest entry.
+type exitPagerMsg struct{}
+
+// openDocMsg carries a document the pager opened by following a link.
+type openDocMsg struct {
+	md markdown
+}
+
+// histEntry is one stop in the pager's back/forward history.
+type histEntry struct {
+	path string
+	note string
+	yoff int
+	sel  int
+}
 
 type pagerState int
 
@@ -53,6 +75,23 @@ type pagerModel struct {
 	// it here so we can re-render it on resize.
 	currentDocument markdown
 
+	// glowex link state for the rendered document.
+	links        []docLink
+	anchors      map[string]int
+	selIdx       int // selected link index, -1 for none
+	cleanContent string
+
+	// Browser-style history. entries[histIdx] is the current stop;
+	// renderedPath is the localPath of the last rendered document.
+	hist         []histEntry
+	histIdx      int
+	renderedPath string
+	renderedNote string
+
+	// Applied after the next render completes.
+	pendingAnchor  string
+	pendingRestore *histEntry
+
 	watcher *fsnotify.Watcher
 }
 
@@ -64,6 +103,8 @@ func newPagerModel(common *commonModel) pagerModel {
 		common:   common,
 		state:    pagerStateBrowse,
 		viewport: vp,
+		selIdx:   -1,
+		histIdx:  -1,
 	}
 	m.initWatcher()
 	return m
@@ -124,7 +165,262 @@ func (m *pagerModel) unload() {
 	m.state = pagerStateBrowse
 	m.viewport.SetContent("")
 	m.viewport.SetYOffset(0)
+	m.selIdx = -1
+	m.links = nil
+	m.cleanContent = ""
+	m.pendingAnchor = ""
+	m.pendingRestore = nil
 	m.unwatchFile()
+}
+
+// onContentRendered installs a freshly rendered document: it maintains
+// the history stack, preserves the selection when the link table is
+// unchanged, and applies any pending anchor jump or history restore.
+func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
+	path := m.currentDocument.localPath
+	note := m.currentDocument.Note
+
+	if m.pendingRestore == nil && !(path == "" && m.renderedPath == "") {
+		switch {
+		case m.histIdx < 0:
+			m.hist = []histEntry{{path: path, note: note}}
+			m.histIdx = 0
+		case path != m.renderedPath:
+			m.captureCurrentEntry()
+			m.hist = append(m.hist[:m.histIdx+1], histEntry{path: path, note: note})
+			m.histIdx++
+		}
+	}
+	m.renderedPath = path
+	m.renderedNote = note
+
+	if !linksEqual(m.links, msg.links) {
+		m.selIdx = -1
+	}
+	m.cleanContent = msg.content
+	m.links = msg.links
+	m.anchors = msg.anchors
+	if m.selIdx >= len(m.links) {
+		m.selIdx = -1
+	}
+	m.refreshContent()
+
+	if m.pendingRestore != nil {
+		pr := m.pendingRestore
+		m.pendingRestore = nil
+		m.selIdx = -1
+		if pr.sel >= 0 && pr.sel < len(m.links) {
+			m.selIdx = pr.sel
+		}
+		m.refreshContent()
+		m.viewport.SetYOffset(pr.yoff)
+	}
+	if m.pendingAnchor != "" {
+		slug := m.pendingAnchor
+		m.pendingAnchor = ""
+		if line, ok := m.anchors[slug]; ok {
+			m.viewport.SetYOffset(line)
+		}
+	}
+}
+
+func linksEqual(a, b []docLink) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].text != b[i].text || a[i].dest != b[i].dest {
+			return false
+		}
+	}
+	return true
+}
+
+// refreshContent pushes the current content into the viewport, with the
+// selected link highlighted, preserving the scroll offset.
+func (m *pagerModel) refreshContent() {
+	s := m.cleanContent
+	if m.selIdx >= 0 && m.selIdx < len(m.links) {
+		s = highlightLink(s, m.links[m.selIdx])
+	}
+	y := m.viewport.YOffset()
+	m.viewport.SetContent(s)
+	m.viewport.SetYOffset(y)
+}
+
+// pruneSelection clears the selection when the selected link has scrolled
+// off the current page.
+func (m *pagerModel) pruneSelection() {
+	if m.selIdx < 0 || m.selIdx >= len(m.links) {
+		return
+	}
+	top := m.viewport.YOffset()
+	if !m.links[m.selIdx].visibleIn(top, top+m.viewport.Height()) {
+		m.selIdx = -1
+		m.refreshContent()
+	}
+}
+
+// walkLink implements the page-local link walk (design F1). It returns
+// false when the document has no links at all, letting the key fall
+// through to ordinary line scrolling.
+func (m *pagerModel) walkLink(dir int) bool {
+	if len(m.links) == 0 {
+		return false
+	}
+	top := m.viewport.YOffset()
+	bottom := top + m.viewport.Height()
+	sel := m.selIdx
+	if sel < 0 || sel >= len(m.links) || !m.links[sel].visibleIn(top, bottom) {
+		sel = -1
+	}
+
+	if dir > 0 {
+		for j := sel + 1; j < len(m.links); j++ {
+			if m.links[j].visibleIn(top, bottom) {
+				m.selIdx = j
+				m.refreshContent()
+				return true
+			}
+		}
+		m.selIdx = sel
+		m.viewport.ScrollDown(1)
+		m.pruneSelection()
+		return true
+	}
+
+	start := len(m.links) - 1
+	if sel >= 0 {
+		start = sel - 1
+	}
+	for j := start; j >= 0; j-- {
+		if m.links[j].visibleIn(top, bottom) {
+			m.selIdx = j
+			m.refreshContent()
+			return true
+		}
+	}
+	m.selIdx = sel
+	m.viewport.ScrollUp(1)
+	m.pruneSelection()
+	return true
+}
+
+// captureCurrentEntry records the live view state into the current
+// history entry.
+func (m *pagerModel) captureCurrentEntry() {
+	if m.histIdx >= 0 && m.histIdx < len(m.hist) {
+		m.hist[m.histIdx] = histEntry{
+			path: m.renderedPath,
+			note: m.renderedNote,
+			yoff: m.viewport.YOffset(),
+			sel:  m.selIdx,
+		}
+	}
+}
+
+// followSelected follows the selected link (design F1). The second return
+// value reports whether the key was consumed.
+func (m *pagerModel) followSelected() (tea.Cmd, bool) {
+	if m.selIdx < 0 || m.selIdx >= len(m.links) {
+		return nil, false
+	}
+	link := m.links[m.selIdx]
+	switch link.kind {
+	case kindExternal:
+		if err := openExternal(link.dest); err != nil {
+			return m.showStatusMessage(pagerStatusMessage{"Cannot open " + link.dest, true}), true
+		}
+		return nil, true
+	case kindAnchor:
+		return m.jumpToAnchor(strings.TrimPrefix(link.dest, "#"))
+	default: // kindFile
+		pathPart, frag := splitFragment(link.dest)
+		if pathPart == "" {
+			return m.jumpToAnchor(frag)
+		}
+		target := pathPart
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(m.currentDocument.localPath), pathPart)
+		}
+		target = filepath.Clean(target)
+		info, err := os.Stat(target)
+		if err != nil || info.IsDir() || !utils.IsMarkdownFile(target) {
+			return m.showStatusMessage(pagerStatusMessage{"Cannot open " + link.dest, true}), true
+		}
+		if frag != "" {
+			m.pendingAnchor = frag
+		}
+		return m.openFileCmd(target, stripAbsolutePath(target, m.common.cwd)), true
+	}
+}
+
+func splitFragment(dest string) (string, string) {
+	if i := strings.Index(dest, "#"); i >= 0 {
+		return dest[:i], dest[i+1:]
+	}
+	return dest, ""
+}
+
+// jumpToAnchor scrolls to a heading slug in the current document and
+// records the jump in history.
+func (m *pagerModel) jumpToAnchor(slug string) (tea.Cmd, bool) {
+	line, ok := m.anchors[slug]
+	if !ok {
+		return m.showStatusMessage(pagerStatusMessage{"No such anchor: #" + slug, true}), true
+	}
+	m.captureCurrentEntry()
+	m.hist = append(m.hist[:m.histIdx+1], histEntry{
+		path: m.renderedPath, note: m.renderedNote, yoff: line, sel: -1,
+	})
+	m.histIdx++
+	m.selIdx = -1
+	m.refreshContent()
+	m.viewport.SetYOffset(line)
+	return nil, true
+}
+
+// historyMove implements back/forward (design F1). Back at the oldest
+// entry returns to the listing.
+func (m *pagerModel) historyMove(dir int) (tea.Cmd, bool) {
+	if dir < 0 && m.histIdx <= 0 {
+		return func() tea.Msg { return exitPagerMsg{} }, true
+	}
+	next := m.histIdx + dir
+	if next < 0 || next >= len(m.hist) {
+		return nil, true
+	}
+	m.captureCurrentEntry()
+	m.histIdx = next
+	e := m.hist[next]
+	if e.path == m.renderedPath {
+		m.selIdx = e.sel
+		if m.selIdx >= len(m.links) {
+			m.selIdx = -1
+		}
+		m.refreshContent()
+		m.viewport.SetYOffset(e.yoff)
+		return nil, true
+	}
+	restore := e
+	m.pendingRestore = &restore
+	return m.openFileCmd(e.path, e.note), true
+}
+
+// openFileCmd loads a local markdown file for the pager.
+func (m *pagerModel) openFileCmd(path, note string) tea.Cmd {
+	md := markdown{localPath: path, Note: note}
+	return func() tea.Msg {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return errMsg{err}
+		}
+		md.Body = string(data)
+		if info, err := os.Stat(path); err == nil {
+			md.Modtime = info.ModTime()
+		}
+		return openDocMsg{md: md}
+	}
 }
 
 func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
@@ -176,14 +472,48 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 
 		case "?":
 			m.toggleHelp()
+
+		case "down":
+			if m.walkLink(1) {
+				return m, nil
+			}
+
+		case "up":
+			if m.walkLink(-1) {
+				return m, nil
+			}
+
+		case "enter":
+			if cmd, ok := m.followSelected(); ok {
+				return m, cmd
+			}
+			return m, nil
+
+		case "left":
+			if cmd, ok := m.historyMove(-1); ok {
+				return m, cmd
+			}
+			return m, nil
+
+		case "right":
+			if cmd, ok := m.historyMove(1); ok {
+				return m, cmd
+			}
+			return m, nil
 		}
 
 	// Glow has rendered the content
 	case contentRenderedMsg:
 		log.Info("content rendered", "state", m.state)
 
-		m.setContent(string(msg))
+		m.onContentRendered(msg)
 		cmds = append(cmds, m.watchFile)
+
+	// The pager followed a link to another local file
+	case openDocMsg:
+		m.currentDocument = msg.md
+		body := string(utils.RemoveFrontmatter([]byte(msg.md.Body)))
+		return m, renderWithGlamour(m, body)
 
 	// The file was changed on disk and we're reloading it
 	case reloadMsg:
@@ -207,6 +537,13 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 	m.viewport, cmd = m.viewport.Update(msg)
 	cmds = append(cmds, cmd)
 
+	// Any scroll the walk did not initiate can carry the selected link
+	// off the page; the selection then clears (design F1).
+	switch msg.(type) {
+	case tea.KeyPressMsg, tea.MouseMsg:
+		m.pruneSelection()
+	}
+
 	return m, tea.Batch(cmds...)
 }
 
@@ -222,6 +559,39 @@ func (m pagerModel) View() string {
 	}
 
 	return b.String()
+}
+
+// linkNote builds the status-bar note for the selected link:
+// "<index>/<total>  <destination as authored>". A destination too long
+// for the bar is truncated from the left — the tail of a path or URL is
+// the informative part (design F2).
+func (m pagerModel) linkNote(logo, scrollPercent, helpNote string) string {
+	link := m.links[m.selIdx]
+	prefix := fmt.Sprintf("%d/%d  ", m.selIdx+1, len(m.links))
+	dest := link.dest
+	avail := m.common.width -
+		ansi.PrintableRuneWidth(logo) -
+		ansi.PrintableRuneWidth(scrollPercent) -
+		ansi.PrintableRuneWidth(helpNote) -
+		ansi.PrintableRuneWidth(prefix) - 2 // the spaces the bar wraps around the note
+	if avail > 1 && runewidth.StringWidth(dest) > avail {
+		dest = ellipsis + tailToWidth(dest, avail-1)
+	}
+	return prefix + dest
+}
+
+// tailToWidth returns the longest suffix of s fitting in w cells.
+func tailToWidth(s string, w int) string {
+	runes := []rune(s)
+	total := 0
+	for i := len(runes) - 1; i >= 0; i-- {
+		rw := runewidth.RuneWidth(runes[i])
+		if total+rw > w {
+			return string(runes[i+1:])
+		}
+		total += rw
+	}
+	return s
 }
 
 func (m pagerModel) statusBarView(b *strings.Builder) {
@@ -258,6 +628,9 @@ func (m pagerModel) statusBarView(b *strings.Builder) {
 	var note string
 	if showStatusMessage {
 		note = m.statusMessage
+	} else if m.selIdx >= 0 && m.selIdx < len(m.links) {
+		// glowex: show the selected link's destination (design F2).
+		note = m.linkNote(logo, scrollPercent, helpNote)
 	} else {
 		note = m.currentDocument.Note
 	}
@@ -320,6 +693,10 @@ func (m pagerModel) helpView() (s string) {
 		s += col1[5]
 	}
 
+	s += "\n"
+	s += "↑/↓      walk links          " + "enter   follow link" + "\n"
+	s += "←/→      history back/fwd    " + "q       quit" + "\n"
+
 	s = indent(s, 2)
 
 	// Fill up empty cells with spaces for background coloring
@@ -341,21 +718,21 @@ func (m pagerModel) helpView() (s string) {
 
 func renderWithGlamour(m pagerModel, md string) tea.Cmd {
 	return func() tea.Msg {
-		s, err := glamourRender(m, md)
+		b, err := glamourRender(m, md)
 		if err != nil {
 			log.Error("error rendering with Glamour", "error", err)
 			return errMsg{err}
 		}
-		return contentRenderedMsg(s)
+		return contentRenderedMsg{content: b.content, links: b.links, anchors: b.anchors}
 	}
 }
 
 // This is where the magic happens.
-func glamourRender(m pagerModel, markdown string) (string, error) {
+func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 	trunc := lipgloss.NewStyle().MaxWidth(m.viewport.Width() - lineNumberWidth).Render
 
 	if !m.common.cfg.GlamourEnabled {
-		return markdown, nil
+		return linkBuild{content: markdown}, nil
 	}
 
 	isCode := !utils.IsMarkdownFile(m.currentDocument.Note)
@@ -364,8 +741,12 @@ func glamourRender(m pagerModel, markdown string) (string, error) {
 		width = 0
 	}
 
+	styleOpt := utils.GlamourStyle(m.common.cfg.GlamourStyle, isCode)
+	if !isCode {
+		styleOpt = utils.GlamourStyleForPager(m.common.cfg.GlamourStyle)
+	}
 	options := []glamour.TermRendererOption{
-		utils.GlamourStyle(m.common.cfg.GlamourStyle, isCode),
+		styleOpt,
 		glamour.WithWordWrap(width),
 	}
 
@@ -374,7 +755,7 @@ func glamourRender(m pagerModel, markdown string) (string, error) {
 	}
 	r, err := glamour.NewTermRenderer(options...)
 	if err != nil {
-		return "", fmt.Errorf("error creating glamour renderer: %w", err)
+		return linkBuild{}, fmt.Errorf("error creating glamour renderer: %w", err)
 	}
 
 	if isCode {
@@ -383,7 +764,7 @@ func glamourRender(m pagerModel, markdown string) (string, error) {
 
 	out, err := r.Render(markdown)
 	if err != nil {
-		return "", fmt.Errorf("error rendering markdown: %w", err)
+		return linkBuild{}, fmt.Errorf("error rendering markdown: %w", err)
 	}
 
 	if isCode {
@@ -410,7 +791,28 @@ func glamourRender(m pagerModel, markdown string) (string, error) {
 		}
 	}
 
-	return content.String(), nil
+	rendered := content.String()
+	if isCode {
+		return linkBuild{content: rendered}, nil
+	}
+
+	// glowex: build the link table, strip appended destinations, and
+	// centre the column (design F0-F3).
+	a := analyzeSource(markdown)
+	srcLinks := collectLinks(a, markdown, m.currentDocument.localPath,
+		m.common.cfg.ImplicitLinks, noParentDirname(m.common.cfg))
+	margin := 0
+	if vw := m.viewport.Width(); vw > width {
+		margin = (vw - width) / 2
+	}
+	return buildLinkedContent(rendered, srcLinks, a.headings, margin), nil
+}
+
+func noParentDirname(cfg Config) string {
+	if cfg.NoParentDirname == "" {
+		return ":NO_PARENT:"
+	}
+	return cfg.NoParentDirname
 }
 
 func (m *pagerModel) initWatcher() {

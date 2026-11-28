@@ -23,6 +23,10 @@ pager: false
 width: 80
 # show all files, including hidden and ignored.
 all: false
+# implicit links: link strings to files laid out by the heading tree (TUI-mode only)
+implicit_links: true
+# directory name standing in for a missing heading level in implicit-link paths
+no_parent_dirname: ":NO_PARENT:"
 `
 
 var configCmd = &cobra.Command{
