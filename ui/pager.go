@@ -831,15 +831,8 @@ func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 	// centre the column (design F0-F3).
 	a := analyzeSource(markdown)
 	srcLinks := collectLinks(a, markdown, m.currentDocument.localPath,
-		m.common.cfg.ImplicitLinks, noParentDirname(m.common.cfg))
+		m.common.cfg.ImplicitLinks)
 	return buildLinkedContent(rendered, srcLinks, a.headings, margin), nil
-}
-
-func noParentDirname(cfg Config) string {
-	if cfg.NoParentDirname == "" {
-		return ":NO_PARENT:"
-	}
-	return cfg.NoParentDirname
 }
 
 func (m *pagerModel) initWatcher() {

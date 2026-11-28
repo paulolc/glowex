@@ -19,11 +19,10 @@ in `docs/glowex-design.md`.
   `<name>/`: the root of the directory tree that mirrors the document's
   heading tree and supplies its implicit links.
 - **Section path** — the chain of heading texts above a position in a
-  document, one component per heading level (H1, H2, …), locating that
-  position's directory under the link root.
-- **Orphan level** — a heading level in a section path with no heading
-  (the chain starts deeper than H1, or skips a level). Its directory
-  component is the configured `no_parent_dirname`, default `:NO_PARENT:`.
+  document, outermost first, locating that position's directory under
+  the link root. Built by **path compression**: only headings that
+  actually exist contribute a component — a skipped or missing level
+  contributes none, so level position is not preserved.
 - **Destination** — where a link points, *as authored in the source*
   (`bible-books/genesis.md`, `#anchor`, `https://…`). Distinct from the
   resolved target on disk.

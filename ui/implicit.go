@@ -388,7 +388,7 @@ func candidatesForDir(dir string, relPrefix string) map[string]string {
 
 // scanImplicitLinks finds implicit links in the source of the document at
 // docPath ("" disables the feature: implicit links need a file on disk).
-func scanImplicitLinks(a *sourceAnalysis, source, docPath, noParentDirname string) []srcLink {
+func scanImplicitLinks(a *sourceAnalysis, source, docPath string) []srcLink {
 	if docPath == "" || a == nil {
 		return nil
 	}
@@ -406,13 +406,13 @@ func scanImplicitLinks(a *sourceAnalysis, source, docPath, noParentDirname strin
 		if c, ok := candCache[key]; ok {
 			return c
 		}
-		path := a.pathOf[key]
-		parts := make([]string, len(path))
-		for i, p := range path {
-			if p == "" {
-				parts[i] = noParentDirname
-			} else {
-				parts[i] = p
+		// Path compression: the section path is built only from
+		// headings that actually exist — a skipped or missing level
+		// (an empty component) contributes nothing.
+		var parts []string
+		for _, p := range a.pathOf[key] {
+			if p != "" {
+				parts = append(parts, p)
 			}
 		}
 		dir := linkRoot
@@ -526,11 +526,11 @@ func allowedIntervals(a *sourceAnalysis, lineIdx int, ln string) [][2]int {
 
 // collectLinks merges explicit and implicit source links in document
 // order.
-func collectLinks(a *sourceAnalysis, source, docPath string, implicitEnabled bool, noParentDirname string) []srcLink {
+func collectLinks(a *sourceAnalysis, source, docPath string, implicitEnabled bool) []srcLink {
 	links := make([]srcLink, 0, len(a.explicit))
 	links = append(links, a.explicit...)
 	if implicitEnabled {
-		links = append(links, scanImplicitLinks(a, source, docPath, noParentDirname)...)
+		links = append(links, scanImplicitLinks(a, source, docPath)...)
 	}
 	sort.SliceStable(links, func(i, j int) bool { return links[i].start < links[j].start })
 	return links

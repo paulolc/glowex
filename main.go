@@ -41,7 +41,6 @@ var (
 	width            uint
 	configuredWidth  uint // width as configured, before terminal-size resolution (TUI column)
 	implicitLinks    bool
-	noParentDirname  string
 	showAllFiles     bool
 	showLineNumbers  bool
 	preserveNewLines bool
@@ -171,7 +170,6 @@ func validateOptions(cmd *cobra.Command) error {
 	width = viper.GetUint("width")
 	configuredWidth = width
 	implicitLinks = viper.GetBool("implicit_links")
-	noParentDirname = viper.GetString("no_parent_dirname")
 	mouse = viper.GetBool("mouse")
 	pager = viper.GetBool("pager")
 	tui = viper.GetBool("tui")
@@ -378,7 +376,6 @@ func runTUI(path string, content string) error {
 		cfg.GlamourMaxWidth = 80
 	}
 	cfg.ImplicitLinks = implicitLinks
-	cfg.NoParentDirname = noParentDirname
 	cfg.EnableMouse = mouse
 	cfg.PreserveNewLines = preserveNewLines
 
@@ -444,7 +441,6 @@ func init() {
 	viper.SetDefault("width", 0)
 	viper.SetDefault("all", true)
 	viper.SetDefault("implicit_links", true)
-	viper.SetDefault("no_parent_dirname", ":NO_PARENT:")
 
 	rootCmd.AddCommand(configCmd, manCmd)
 }

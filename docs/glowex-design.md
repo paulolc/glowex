@@ -69,13 +69,18 @@ is the string it links.
 
 - Opening a document `…/<name>.md` defines its **link root**: the sibling
   directory `…/<name>/`, if it exists. No link root, no implicit links.
-- Every position in the document belongs to a **section path**: one
-  component per heading *level*, from H1 down to the deepest heading above
-  that position, using heading text verbatim (trimmed) as the component.
-  Text before the first heading (the preamble) has an empty path.
-- A level with no heading — the chain starts at H2, or skips from H1 to
-  H3 — is an **orphan level**; its component is the configured
-  `no_parent_dirname`, default `:NO_PARENT:` (D2).
+- Every position in the document belongs to a **section path**: the
+  heading texts of the headings above that position, outermost first,
+  using heading text verbatim (trimmed) as the components. Text before
+  the first heading (the preamble) has an empty path.
+- **Path compression** (amended Nov 28, 2026, replacing the orphan-level
+  rule): the path is built only from headings that actually exist — a
+  skipped or missing heading level contributes no component at all. A
+  section under an H2 with no H1 above it has the one-component path of
+  that H2; a section under H1 → H3 has a two-component path. Known
+  trade-off, accepted: level position is not preserved, so the same
+  heading text at two different levels under one parent resolves to the
+  same directory.
 - For a section with path `H1/…/Hn`, the **candidate set** is the set of
   markdown files (glow's extensions) sitting directly in
   `<link root>/H1/…/Hn/` — no recursion (D3). The scan is taken fresh at
@@ -89,8 +94,8 @@ Worked example (Paulo's): `./bible-books.md` is open; the file
 `./bible-books/Books of the Bible/Jeremiah.md` exists. Every `Jeremiah`
 inside the H1 section "Books of the Bible" links to that file; a
 `Jeremiah` anywhere else in the document does not. If "Books of the
-Bible" were an H2 with no H1 above it, the file would instead be
-`./bible-books/:NO_PARENT:/Books of the Bible/Jeremiah.md`.
+Bible" were an H2 with no H1 above it, the path would be the same —
+compression contributes no component for the missing H1.
 
 ### Matching (D1)
 
@@ -120,8 +125,9 @@ Bible" were an H2 with no H1 above it, the file would instead be
   indistinguishable from them downstream: same page-local walk (F1), same
   status-bar display (F2), same follow and history behaviour.
 - Configuration (`glow.yml`): `implicit_links` (default `true`; `false`
-  disables the feature) and `no_parent_dirname` (default `:NO_PARENT:`)
-  (D6). The link-root convention itself is fixed in v1.
+  disables the feature) (D6). The link-root convention itself is fixed
+  in v1. (The `no_parent_dirname` key from the original D2/D6 design
+  was removed with the orphan-level rule on Nov 28, 2026.)
 
 ## F1 — Link walking and following
 
@@ -263,7 +269,7 @@ ui/
   links.go        NEW: extraction, span location, suffix stripping
   implicit.go     NEW: section paths, link-root scan, implicit matching (F0)
   links_test.go   NEW: fixtures for extraction/spans
-  implicit_test.go NEW: fixtures for section paths, orphan levels, matching
+  implicit_test.go NEW: fixtures for section paths, path compression, matching
   walk_test.go    NEW: page-local walk state machine tests
   pager.go        selection state, arrow-key handling, follow, history hooks,
                   status-bar destination, margin prefixing
@@ -282,8 +288,8 @@ Everything else is upstream glow, untouched (Q7).
   code block and a code span containing `[x](y)` (not links); an image
   (not a link); a link whose destination glamour would not append.
 - **Unit — implicit links:** fixtures over a synthetic directory tree:
-  section-path construction (nested headings, preamble, skipped levels,
-  orphan H2 → `:NO_PARENT:`); candidate sets per section; matching
+  section-path construction (nested headings, preamble, skipped levels
+  compressed away); candidate sets per section; matching
   (case sensitivity, word boundaries against box-drawing characters,
   longest-wins); matches inside a fenced code block; no match inside an
   inline code span, a heading, or an explicit link's text; the same string
@@ -329,7 +335,8 @@ Everything else is upstream glow, untouched (Q7).
    section — including inside the box-diagram code block — is a walkable
    link to `bible-books/Books of the Bible/Jeremiah.md`, and a `Jeremiah`
    outside that section is plain text. An H2 section with no H1 parent
-   resolves its files through the `:NO_PARENT:` directory.
+   resolves its files through the compressed path — the H2's own
+   directory directly under the link root.
 
 ## Open questions
 

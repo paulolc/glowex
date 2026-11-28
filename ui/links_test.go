@@ -83,10 +83,10 @@ func TestBuildLinkedContentMarginAndWrap(t *testing.T) {
 }
 
 func TestMatchSuffixEscapedAndWrapped(t *testing.T) {
-	dest := "bible-books/:NO_PARENT:/Books of the Bible/1 Peter.md"
+	dest := "bible-books/Books of the Bible/1 Peter.md"
 	// Rendered form: root-prefixed, %20-escaped, wrapped mid-word
 	// after the hyphen of "bible-books".
-	plain := "• -> The Acts /bible-\n    books/:NO_PARENT:/Books%20of%20the%20Bible/1%20Peter.md\nnext"
+	plain := "• -> The Acts /bible-\n    books/Books%20of%20the%20Bible/1%20Peter.md\nnext"
 	textEnd := strings.Index(plain, "The Acts") + len("The Acts")
 	end, ok := matchSuffix(plain, textEnd, dest)
 	if !ok {

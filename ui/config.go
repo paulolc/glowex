@@ -16,9 +16,6 @@ type Config struct {
 
 	// ImplicitLinks enables glowex's implicit links (design F0).
 	ImplicitLinks bool
-	// NoParentDirname is the directory name used for orphan heading
-	// levels in implicit-link paths. Empty means ":NO_PARENT:".
-	NoParentDirname string
 
 	// For debugging the UI
 	GlamourEnabled bool `env:"GLOW_ENABLE_GLAMOUR" envDefault:"true"`
