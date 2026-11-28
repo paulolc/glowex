@@ -143,6 +143,30 @@ func itoa(n int) string {
 	return string(buf[i:])
 }
 
+// extendLinkRange extends a link text's end offset past the inline
+// destination syntax "](...)" (including the <...> destination form), so
+// the whole construct is excluded from implicit matching. Reference-style
+// links have no such suffix and keep their original end.
+func extendLinkRange(src []byte, end int) int {
+	if end+1 < len(src) && src[end] == ']' && src[end+1] == '(' {
+		i := end + 2
+		if i < len(src) && src[i] == '<' {
+			for i < len(src) && src[i] != '>' {
+				i++
+			}
+			i++
+		} else {
+			for i < len(src) && src[i] != ')' {
+				i++
+			}
+		}
+		if i < len(src) && src[i] == ')' {
+			return i + 1
+		}
+	}
+	return end
+}
+
 // fenceState tracks fenced code blocks while scanning source lines.
 func fenceMarker(line string) (byte, int, bool) {
 	i := 0
@@ -238,7 +262,10 @@ func analyzeSource(source string) *sourceAnalysis {
 					dest:  string(t.Destination),
 					start: start,
 				})
-				a.excluded = append(a.excluded, [2]int{start, end})
+				// Exclude the destination syntax as well as the text:
+				// a destination like .../Genesis.md itself contains a
+				// candidate string, which must never match implicitly.
+				a.excluded = append(a.excluded, [2]int{start, extendLinkRange(src, end)})
 			}
 		case *ast.AutoLink:
 			u := string(t.URL(src))

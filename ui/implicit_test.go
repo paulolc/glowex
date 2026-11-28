@@ -130,6 +130,34 @@ func TestImplicitLinksDisabledAndNoRoot(t *testing.T) {
 	}
 }
 
+func TestImplicitLinkDestinationNotMatched(t *testing.T) {
+	dir := t.TempDir()
+	doc := filepath.Join(dir, "bible-books.md")
+	writeFile(t, filepath.Join(dir, "bible-books", ":NO_PARENT:", "Books of the Bible", "Genesis.md"))
+
+	// The explicit link's destination contains the candidate string
+	// "Genesis"; only the final prose occurrence may match implicitly.
+	source := "## Books of the Bible\n" +
+		"\n" +
+		"- [-> Genesis](<bible-books/:NO_PARENT:/Books of the Bible/Genesis.md>)\n" +
+		"\n" +
+		"Genesis again in prose.\n"
+	a := analyzeSource(source)
+	links := collectLinks(a, source, doc, true, ":NO_PARENT:")
+	implicit := 0
+	for _, l := range links {
+		if l.implicit {
+			implicit++
+			if l.text != "Genesis" {
+				t.Errorf("implicit match %q, want Genesis", l.text)
+			}
+		}
+	}
+	if implicit != 1 {
+		t.Errorf("implicit matches = %d, want exactly 1 (the prose occurrence)", implicit)
+	}
+}
+
 func TestSlugify(t *testing.T) {
 	cases := map[string]string{
 		"Books of the Bible": "books-of-the-bible",
