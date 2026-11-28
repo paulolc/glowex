@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 
+	"charm.land/glamour/v2"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/text"
@@ -164,6 +166,141 @@ type linkBuild struct {
 	anchors map[string]int // slug -> rendered line
 }
 
+// --- segmented rendering (design F3) ---
+//
+// Glamour applies its word wrap to code blocks too, which destroys
+// preformatted content (diagrams) at the column width. glowex renders
+// prose segments at the column width and fenced code segments with
+// wrapping disabled, so code lines keep their natural width; the pager
+// clips them at the terminal edge instead — never wrapped, never
+// clipped at the column.
+
+type sourceSegment struct {
+	code bool
+	text string
+}
+
+// splitCodeSegments splits markdown into alternating prose and fenced
+// code segments. Fence lines belong to the code segment.
+func splitCodeSegments(markdown string) []sourceSegment {
+	lines := strings.Split(markdown, "\n")
+	var segs []sourceSegment
+	var cur []string
+	curCode := false
+	inFence := false
+	var fenceMark byte
+	flush := func() {
+		if len(cur) > 0 {
+			segs = append(segs, sourceSegment{code: curCode, text: strings.Join(cur, "\n")})
+			cur = nil
+		}
+	}
+	for _, ln := range lines {
+		trimmed := strings.TrimLeft(ln, " ")
+		indent := len(ln) - len(trimmed)
+		fence := indent <= 3 && len(trimmed) >= 3 &&
+			(strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~"))
+		switch {
+		case fence && !inFence:
+			if !curCode {
+				flush()
+				curCode = true
+			}
+			inFence = true
+			fenceMark = trimmed[0]
+			cur = append(cur, ln)
+		case fence && inFence && trimmed[0] == fenceMark:
+			inFence = false
+			cur = append(cur, ln)
+			flush()
+			curCode = false
+		default:
+			cur = append(cur, ln)
+		}
+	}
+	flush()
+	return segs
+}
+
+var refDefRe = regexp.MustCompile(`^\s{0,3}\[[^\]]+\]:`)
+
+// referenceDefinitions collects the document's link reference
+// definitions so prose fragments rendered separately still resolve
+// their references.
+func referenceDefinitions(markdown string) string {
+	var defs []string
+	for _, ln := range strings.Split(markdown, "\n") {
+		if refDefRe.MatchString(ln) {
+			defs = append(defs, ln)
+		}
+	}
+	return strings.Join(defs, "\n")
+}
+
+// trimBlankLines drops leading and trailing lines with no printable
+// text from a rendered fragment.
+func trimBlankLines(s string) string {
+	lines := strings.Split(s, "\n")
+	lo := 0
+	for lo < len(lines) && strings.TrimSpace(buildPlainMap(lines[lo]).plain) == "" {
+		lo++
+	}
+	hi := len(lines)
+	for hi > lo && strings.TrimSpace(buildPlainMap(lines[hi-1]).plain) == "" {
+		hi--
+	}
+	return strings.Join(lines[lo:hi], "\n")
+}
+
+// renderWithCodeSegments renders markdown segment by segment using
+// renderers from newRenderer (parameterised by wrap width) and joins
+// the fragments with the single blank line glamour puts between
+// blocks. Without fenced code blocks it is a single render, exactly
+// as upstream.
+func renderWithCodeSegments(newRenderer func(int) (*glamour.TermRenderer, error), markdown string, width int) (string, error) {
+	segs := splitCodeSegments(markdown)
+	hasCode := false
+	for _, s := range segs {
+		if s.code {
+			hasCode = true
+		}
+	}
+	if !hasCode {
+		r, err := newRenderer(width)
+		if err != nil {
+			return "", fmt.Errorf("error creating glamour renderer: %w", err)
+		}
+		out, err := r.Render(markdown)
+		if err != nil {
+			return "", fmt.Errorf("error rendering markdown: %w", err)
+		}
+		return out, nil
+	}
+	refs := referenceDefinitions(markdown)
+	var parts []string
+	for _, seg := range segs {
+		wrap := width
+		body := seg.text
+		if seg.code {
+			wrap = 0
+		} else if refs != "" {
+			body += "\n\n" + refs
+		}
+		r, err := newRenderer(wrap)
+		if err != nil {
+			return "", fmt.Errorf("error creating glamour renderer: %w", err)
+		}
+		out, err := r.Render(body)
+		if err != nil {
+			return "", fmt.Errorf("error rendering markdown: %w", err)
+		}
+		if trimmed := trimBlankLines(out); trimmed != "" {
+			parts = append(parts, trimmed)
+		}
+	}
+	return "\n" + strings.Join(parts, "\n\n") + "\n", nil
+}
+
 // buildLinkedContent takes glamour's rendered output plus the source
 // links in document order and produces the pager's content: appended
 // destinations removed, each line prefixed with margin spaces, link spans
@@ -203,12 +340,20 @@ func buildLinkedContent(rendered string, links []srcLink, headings []headingInfo
 		cleaned = strings.Join(lines, "\n")
 	}
 
-	// Pass 2: locate every link's span in the final content.
+	// Pass 2: locate every link's span in the final content. Explicit
+	// links are located first: they are reliable anchors. An implicit
+	// link is then searched only in the gap between the explicit spans
+	// surrounding it in source order, so an implicit occurrence that
+	// cannot be located in its own region (e.g. clipped away at the
+	// terminal edge) never falls through and consumes a later explicit
+	// link's text.
 	pm = buildPlainMap(cleaned)
 	out := linkBuild{content: cleaned, anchors: map[string]int{}}
+	spans := make([][2]int, len(links))
+	located := make([]bool, len(links))
 	cursor = 0
-	for _, l := range links {
-		if l.text == "" {
+	for i, l := range links {
+		if l.implicit || l.text == "" {
 			continue
 		}
 		start, end, ok := findMatch(pm.plain, cursor, l.text)
@@ -216,11 +361,40 @@ func buildLinkedContent(rendered string, links []srcLink, headings []headingInfo
 			continue
 		}
 		cursor = end
+		spans[i] = [2]int{start, end}
+		located[i] = true
+	}
+	// nextBound[i] = start of the next located explicit span after i.
+	nextBound := make([]int, len(links))
+	bound := len(pm.plain)
+	for i := len(links) - 1; i >= 0; i-- {
+		nextBound[i] = bound
+		if located[i] && !links[i].implicit {
+			bound = spans[i][0]
+		}
+	}
+	cursor = 0
+	for i, l := range links {
+		if located[i] || l.text == "" {
+			continue
+		}
+		start, end, ok := findMatch(pm.plain, cursor, l.text)
+		if !ok || start >= nextBound[i] {
+			continue
+		}
+		cursor = end
+		spans[i] = [2]int{start, end}
+		located[i] = true
+	}
+	for i, l := range links {
+		if !located[i] {
+			continue
+		}
 		out.links = append(out.links, docLink{
 			text:  l.text,
 			dest:  l.dest,
 			kind:  classifyDest(l.dest),
-			frags: fragsFor(pm, start, end),
+			frags: fragsFor(pm, spans[i][0], spans[i][1]),
 		})
 	}
 
@@ -290,9 +464,12 @@ func isSpaceByte(c byte) bool {
 }
 
 // matchSuffix reports whether the plain text at pos continues with
-// whitespace followed by dest (the suffix glamour appended). A single
-// line break plus indentation is tolerated (a wrap between text and
-// destination); a destination itself split by wrapping does not match.
+// whitespace followed by the destination suffix glamour appended. The
+// suffix's rendered form depends on the destination: verbatim for most,
+// but a destination containing spaces is rendered URL-escaped and
+// root-prefixed ("/bible-books/Books%20of%20the%20Bible/Genesis.md").
+// The suffix may also be split by wrapping at any point. All candidate
+// forms are tried with a whitespace-tolerant match.
 func matchSuffix(plain string, pos int, dest string) (int, bool) {
 	i := pos
 	for i < len(plain) && (plain[i] == ' ' || plain[i] == '\t') {
@@ -307,10 +484,64 @@ func matchSuffix(plain string, pos int, dest string) (int, bool) {
 	if i == pos {
 		return 0, false
 	}
-	if strings.HasPrefix(plain[i:], dest) {
-		return i + len(dest), true
+	for _, cand := range suffixCandidates(dest) {
+		if end, ok := matchSuffixForm(plain, i, cand); ok {
+			return end, true
+		}
 	}
 	return 0, false
+}
+
+// suffixCandidates lists the forms glamour may render a link
+// destination in when appending it after the link text.
+func suffixCandidates(dest string) []string {
+	cands := []string{dest}
+	if !strings.Contains(dest, "://") && !strings.HasPrefix(dest, "/") && !strings.HasPrefix(dest, "#") {
+		if esc := strings.ReplaceAll(dest, " ", "%20"); esc != dest {
+			cands = append(cands, esc, "/"+esc)
+		}
+	}
+	return cands
+}
+
+// matchSuffixForm matches cand at plain[i:]. A space in the candidate
+// matches any whitespace run (a wrap). Before any other character, a
+// whitespace run containing a newline may be skipped (a wrapped
+// suffix is split by a line break plus indentation, possibly mid-word
+// after a hyphen); a run of plain spaces alone ends the match.
+func matchSuffixForm(plain string, i int, cand string) (int, bool) {
+	j := 0
+	for j < len(cand) {
+		if cand[j] == ' ' {
+			if i >= len(plain) || !isSpaceByte(plain[i]) {
+				return 0, false
+			}
+			for i < len(plain) && isSpaceByte(plain[i]) {
+				i++
+			}
+			j++
+			continue
+		}
+		if i < len(plain) && isSpaceByte(plain[i]) {
+			k := i
+			hasNL := false
+			for k < len(plain) && isSpaceByte(plain[k]) {
+				if plain[k] == '\n' {
+					hasNL = true
+				}
+				k++
+			}
+			if hasNL {
+				i = k
+			}
+		}
+		if i >= len(plain) || plain[i] != cand[j] {
+			return 0, false
+		}
+		i++
+		j++
+	}
+	return i, true
 }
 
 // deleteRanges removes the given sorted raw byte ranges from s.

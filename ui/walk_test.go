@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	runewidth "github.com/mattn/go-runewidth"
 )
 
 type pagerFixture struct {
@@ -324,6 +325,62 @@ func TestPagerCentredColumn(t *testing.T) {
 	}
 	if textCol(diagramLine) != 22 || textCol(proseLine) != 22 {
 		t.Errorf("text columns: diagram %d, prose %d, want both 22", textCol(diagramLine), textCol(proseLine))
+	}
+}
+
+func TestPagerCodeLinesClipAtTerminalEdge(t *testing.T) {
+	dir := t.TempDir()
+	docPath := filepath.Join(dir, "doc.md")
+	long := strings.Repeat("x", 130)
+	mid := strings.Repeat("y", 85)
+	body := "# Title\n\nSome prose.\n\n```\n" + long + "\n" + mid + "\n```\n"
+	if err := os.WriteFile(docPath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	common := &commonModel{
+		cfg: Config{
+			GlamourEnabled:  true,
+			GlamourStyle:    "dark",
+			GlamourMaxWidth: 80,
+			ImplicitLinks:   true,
+		},
+		styles: newStyles(true),
+		width:  100,
+		height: 24,
+		cwd:    dir,
+	}
+	m := newPagerModel(common)
+	m.currentDocument = markdown{localPath: docPath, Note: "doc.md", Body: body}
+	m.setSize(100, 24)
+	b, err := glamourRender(m, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Terminal is 100 wide, column 80, margin 10: no line may exceed
+	// 100 cells (an excess line wraps in the terminal and garbles the
+	// layout), and the long code line must reach the edge exactly —
+	// clipped at the terminal edge, not at the 80-col column.
+	maxW := 0
+	for _, ln := range strings.Split(b.content, "\n") {
+		w := runewidth.StringWidth(buildPlainMap(ln).plain)
+		if w > maxW {
+			maxW = w
+		}
+		if w > 100 {
+			t.Errorf("line exceeds terminal width: %d cells", w)
+		}
+	}
+	if maxW != 100 {
+		t.Errorf("widest line = %d cells, want 100 (code reaching the terminal edge)", maxW)
+	}
+	// The 85-cell code line passes the column edge (90) untouched:
+	// margin 10 + 85 = 95.
+	plain := buildPlainMap(b.content).plain
+	if !strings.Contains(plain, mid) {
+		t.Errorf("85-cell code line was clipped at the column; it must run past it")
+	}
+	if strings.Contains(plain, long) {
+		t.Errorf("130-cell code line was not clipped at the terminal edge")
 	}
 }
 

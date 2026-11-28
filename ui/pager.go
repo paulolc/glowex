@@ -736,8 +736,6 @@ func renderWithGlamour(m pagerModel, md string) tea.Cmd {
 
 // This is where the magic happens.
 func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
-	trunc := lipgloss.NewStyle().MaxWidth(m.viewport.Width() - lineNumberWidth).Render
-
 	if !m.common.cfg.GlamourEnabled {
 		return linkBuild{content: markdown}, nil
 	}
@@ -748,35 +746,63 @@ func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 		width = 0
 	}
 
+	// glowex: the centred column's margin, and the per-line clip budget.
+	// Lines are hard-clipped so no line exceeds the terminal width: an
+	// over-long line would wrap in the terminal and destroy the layout
+	// (code blocks especially). Code lines are NOT clipped at the column
+	// width — they may run to the terminal's right edge, i.e. the budget
+	// is the viewport width minus the margin (and minus the line-number
+	// gutter when shown).
+	margin := 0
+	if vw := m.viewport.Width(); !isCode && vw > width {
+		margin = (vw - width) / 2
+	}
+	clip := func(s string) string { return s }
+	if vw := m.viewport.Width(); vw > 0 {
+		budget := vw - margin
+		if isCode || m.common.cfg.ShowLineNumbers {
+			budget -= lineNumberWidth
+		}
+		style := lipgloss.NewStyle().MaxWidth(max(0, budget))
+		clip = func(s string) string { return style.Render(s) }
+	}
+
 	styleOpt := utils.GlamourStyle(m.common.cfg.GlamourStyle, isCode)
 	if !isCode {
 		styleOpt = utils.GlamourStyleForPager(m.common.cfg.GlamourStyle)
 	}
-	options := []glamour.TermRendererOption{
-		styleOpt,
-		glamour.WithWordWrap(width),
-	}
-
-	if m.common.cfg.PreserveNewLines {
-		options = append(options, glamour.WithPreservedNewLines())
-	}
-	r, err := glamour.NewTermRenderer(options...)
-	if err != nil {
-		return linkBuild{}, fmt.Errorf("error creating glamour renderer: %w", err)
+	newRenderer := func(wrap int) (*glamour.TermRenderer, error) {
+		options := []glamour.TermRendererOption{
+			styleOpt,
+			glamour.WithWordWrap(wrap),
+		}
+		if m.common.cfg.PreserveNewLines {
+			options = append(options, glamour.WithPreservedNewLines())
+		}
+		return glamour.NewTermRenderer(options...)
 	}
 
 	if isCode {
 		markdown = utils.WrapCodeBlock(markdown, filepath.Ext(m.currentDocument.Note))
 	}
 
-	out, err := r.Render(markdown)
-	if err != nil {
-		return linkBuild{}, fmt.Errorf("error rendering markdown: %w", err)
-	}
-
+	var out string
 	if isCode {
+		r, err := newRenderer(width)
+		if err != nil {
+			return linkBuild{}, fmt.Errorf("error creating glamour renderer: %w", err)
+		}
+		out, err = r.Render(markdown)
+		if err != nil {
+			return linkBuild{}, fmt.Errorf("error rendering markdown: %w", err)
+		}
 		out = strings.TrimSpace(out)
 	} else {
+		var err error
+		out, err = renderWithCodeSegments(newRenderer, markdown, width)
+		if err != nil {
+			return linkBuild{}, err
+		}
 		out = utils.ApplyTextSizing(out)
 	}
 
@@ -787,10 +813,8 @@ func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 	for i, s := range lines {
 		if isCode || m.common.cfg.ShowLineNumbers {
 			content.WriteString(m.common.styles.lineNumberStyle(fmt.Sprintf("%"+fmt.Sprint(lineNumberWidth)+"d", i+1)))
-			content.WriteString(trunc(s))
-		} else {
-			content.WriteString(s)
 		}
+		content.WriteString(clip(s))
 
 		// don't add an artificial newline after the last split
 		if i+1 < len(lines) {
@@ -808,10 +832,6 @@ func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 	a := analyzeSource(markdown)
 	srcLinks := collectLinks(a, markdown, m.currentDocument.localPath,
 		m.common.cfg.ImplicitLinks, noParentDirname(m.common.cfg))
-	margin := 0
-	if vw := m.viewport.Width(); vw > width {
-		margin = (vw - width) / 2
-	}
 	return buildLinkedContent(rendered, srcLinks, a.headings, margin), nil
 }
 

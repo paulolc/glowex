@@ -224,12 +224,25 @@ Enter follows the selected link:
   Ada's default, flagged for review.)*
 - If the terminal is narrower than the column, there is no margin and prose
   wraps at the terminal width, as today.
-- **Code blocks:** glamour does not wrap them; glowex keeps it that way.
-  A code line starts at the column's left edge (same margin prefix as
-  prose) and runs right past the column edge if it is longer, clipped only
-  by the terminal's right edge (Q6). No horizontal scrolling in v1.
+- **Code blocks:** never wrapped, never clipped at the column. A code
+  line starts at the column's left edge (same margin prefix as prose)
+  and runs right past the column edge if it is longer, clipped only by
+  the terminal's right edge (Q6). No horizontal scrolling in v1.
   The shipped glowex glamour style sets code-block indent to match the
   text's left edge, so code and prose share one left edge.
+  *Implementation note (Nov 28, 2026):* glamour v2 in fact applies its
+  word wrap to code blocks too — the original "glamour does not wrap
+  code" assumption was wrong, and wrapped code lines also overflowed
+  the terminal and garbled the pager's frame. glowex therefore renders
+  in segments: prose at the column width, fenced code blocks with
+  wrapping disabled (natural width), and hard-clips every emitted line
+  at the terminal width minus the margin, so no line ever exceeds the
+  terminal. A link whose text lies beyond the clip cannot be located
+  and is skipped, per the F1 rule. Two consequences in the link
+  pipeline: implicit span search is bounded by the explicit spans
+  around it (a clipped-away occurrence must not consume a later
+  explicit link's text), and suffix stripping accepts glamour's
+  URL-escaped, root-prefixed rendering of destinations with spaces.
 
 ## Commands
 

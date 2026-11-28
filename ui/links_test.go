@@ -82,6 +82,55 @@ func TestBuildLinkedContentMarginAndWrap(t *testing.T) {
 	}
 }
 
+func TestMatchSuffixEscapedAndWrapped(t *testing.T) {
+	dest := "bible-books/:NO_PARENT:/Books of the Bible/1 Peter.md"
+	// Rendered form: root-prefixed, %20-escaped, wrapped mid-word
+	// after the hyphen of "bible-books".
+	plain := "• -> The Acts /bible-\n    books/:NO_PARENT:/Books%20of%20the%20Bible/1%20Peter.md\nnext"
+	textEnd := strings.Index(plain, "The Acts") + len("The Acts")
+	end, ok := matchSuffix(plain, textEnd, dest)
+	if !ok {
+		t.Fatal("escaped, wrapped suffix not matched")
+	}
+	if plain[end:] != "\nnext" {
+		t.Errorf("suffix end wrong, remainder %q", plain[end:])
+	}
+	// Verbatim form still matches.
+	plain2 := "x genesis.md y"
+	end, ok = matchSuffix(plain2, 1, "genesis.md")
+	if !ok || plain2[end:] != " y" {
+		t.Errorf("verbatim suffix: ok=%v remainder=%q", ok, plain2[end:])
+	}
+}
+
+func TestBuildLinkedContentImplicitBoundedByExplicit(t *testing.T) {
+	// The implicit "Romans" occurrence from a diagram is absent from
+	// the rendered text (clipped); the string survives only inside the
+	// explicit catalog entry. The implicit link must be skipped, not
+	// consume the explicit link's text.
+	rendered := "diagram without the name\n\n• -> Romans romans.md\n"
+	links := []srcLink{
+		{text: "Romans", dest: "Romans.md", start: 0, implicit: true},
+		{text: "-> Romans", dest: "romans.md", start: 40},
+	}
+	b := buildLinkedContent(rendered, links, nil, 0)
+	if len(b.links) != 1 {
+		t.Fatalf("links = %d, want 1 (only the explicit)", len(b.links))
+	}
+	if b.links[0].text != "-> Romans" || b.links[0].dest != "romans.md" {
+		t.Errorf("located link = %+v", b.links[0])
+	}
+	if strings.Contains(b.content, "romans.md") {
+		t.Errorf("suffix not stripped: %q", b.content)
+	}
+	// Control: with the diagram occurrence present, both are located.
+	rendered2 := "Romans in the diagram\n\n• -> Romans romans.md\n"
+	b2 := buildLinkedContent(rendered2, links, nil, 0)
+	if len(b2.links) != 2 {
+		t.Fatalf("control: links = %d, want 2", len(b2.links))
+	}
+}
+
 func TestHighlightLink(t *testing.T) {
 	content := "See Jeremiah now.\n"
 	link := docLink{frags: []spanFrag{{line: 0, start: 4, end: 12}}}
