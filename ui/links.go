@@ -681,13 +681,16 @@ func highlightLink(content string, link docLink) string {
 	return applyFragStyles(content, styled)
 }
 
-// styleLinks returns content with every link's fragments underlined in
-// grey (the affordance that identifies a link at rest) and the selected
-// link, if any, additionally wrapped in reverse video. grey is a
-// 256-colour palette index, chosen by the caller for the background.
-func styleLinks(content string, links []docLink, sel int, grey string) string {
-	ulOn := "\x1b[4m\x1b[58;5;" + grey + "m"
-	ulOff := "\x1b[59m\x1b[24m"
+// styleLinks returns content with every link's fragments underlined
+// (the affordance that identifies a link at rest) and the selected
+// link, if any, additionally wrapped in reverse video. The underline
+// is deliberately NOT coloured: the SGR 58 underline-colour sequence
+// (58;5;<n>) is misparsed by terminals without support for it — the
+// parameter 5 is applied on its own, which is the blink attribute, and
+// the links flash. A plain underline takes the link text's colour.
+func styleLinks(content string, links []docLink, sel int) string {
+	ulOn := "\x1b[4m"
+	ulOff := "\x1b[24m"
 	styled := make([]fragStyle, 0, len(links))
 	for i, l := range links {
 		on, off := ulOn, ulOff

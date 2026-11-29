@@ -211,9 +211,12 @@ func TestStyleLinksUnderline(t *testing.T) {
 		{text: "Genesis", dest: "genesis.md", frags: []spanFrag{{line: 0, start: 4, end: 11}}},
 		{text: "Other", dest: "other.md", frags: []spanFrag{{line: 0, start: 16, end: 21}}},
 	}
-	out := styleLinks(content, links, -1, "246")
-	if !strings.Contains(out, "\x1b[4m\x1b[58;5;246m") {
-		t.Errorf("unselected links not grey-underlined: %q", out)
+	out := styleLinks(content, links, -1)
+	if !strings.Contains(out, "\x1b[4m") {
+		t.Errorf("unselected links not underlined: %q", out)
+	}
+	if strings.Contains(out, "58;5") {
+		t.Errorf("underline-colour sequence present (blinks on some terminals): %q", out)
 	}
 	if strings.Contains(out, revVideoOn) {
 		t.Errorf("nothing selected, but reverse video present: %q", out)
@@ -221,7 +224,7 @@ func TestStyleLinksUnderline(t *testing.T) {
 	if buildPlainMap(out).plain != content {
 		t.Errorf("styling changed the text: %q", buildPlainMap(out).plain)
 	}
-	out = styleLinks(content, links, 1, "246")
+	out = styleLinks(content, links, 1)
 	if !strings.Contains(out, revVideoOn) {
 		t.Errorf("selected link not reverse-video: %q", out)
 	}
@@ -236,7 +239,7 @@ func TestPagerStatusBarShowsHistoryHint(t *testing.T) {
 	}
 }
 
-func TestPagerMouseClickSelectAndFollow(t *testing.T) {
+func TestPagerMouseClickFollows(t *testing.T) {
 	f := makeCorpus(t)
 	m := renderPager(t, f, 80, 24)
 	idx := -1
@@ -251,20 +254,15 @@ func TestPagerMouseClickSelectAndFollow(t *testing.T) {
 	fr := m.links[idx].frags[0]
 	click := tea.MouseClickMsg{X: fr.cstart + 1, Y: fr.line - m.viewport.YOffset(), Button: tea.MouseLeft}
 
-	// A click on empty space selects nothing.
+	// A click on empty space does nothing.
 	m2, _ := m.update(tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft})
 	if m2.selIdx != -1 {
 		t.Fatalf("click on empty space: selIdx = %d, want -1", m2.selIdx)
 	}
-	// First click selects.
-	m, _ = m.update(click)
-	if m.selIdx != idx {
-		t.Fatalf("click: selIdx = %d, want %d", m.selIdx, idx)
-	}
-	// Clicking the selected link follows it (a command comes back).
+	// A click on a link follows it at once (a command comes back).
 	_, cmd := m.update(click)
 	if cmd == nil {
-		t.Fatal("second click on the selected link produced no follow command")
+		t.Fatal("click on a link produced no follow command")
 	}
 }
 

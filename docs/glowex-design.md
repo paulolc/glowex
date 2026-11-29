@@ -188,8 +188,8 @@ fragment's (line, column):
   in glow today (R2Q2). In a document with no links at all, ↑/↓ scroll
   lines, so the arrows are never dead (R2Q2).
 - The selected link is drawn in reverse video across all its span
-  fragments, over glamour's link styling (R2Q4) and over the grey
-  underline every link carries at rest (F2). Selecting a link scrolls
+  fragments, over glamour's link styling (R2Q4) and over the underline
+  every link carries at rest (F2). Selecting a link scrolls
   nothing by itself: by construction the selected link is always visible.
 
 ### Following (Q2, R2Q7)
@@ -227,18 +227,20 @@ Mouse support is on by default in the TUI (the `mouse` config key, or
 
 - The wheel scrolls the viewport. As with any scroll, a selection whose
   link leaves the page clears.
-- Clicking a link selects it — its destination shows in the status bar
-  (F2). Clicking the already-selected link follows it, exactly like
-  Enter. Clicks elsewhere do nothing.
+- Clicking a link follows it, exactly like Enter. Clicks elsewhere do
+  nothing.
 
 ## F2 — Destination in the status bar
 
 - The text-side half is F1 step 4: no URL appears in the rendered document.
   Links keep glamour's link styling (and its OSC 8 wrapping), and at rest
-  every link additionally carries a **grey underline** — dark grey
-  (palette 240) on light backgrounds, light grey (246) on dark — so a
-  link is identifiable without being selected (Paulo, 2026-11-28). The
-  selected link adds reverse video over the underline.
+  every link additionally carries an **underline**, so a link is
+  identifiable without being selected (Paulo, 2026-11-28). The underline
+  is deliberately uncoloured: it was briefly grey via the SGR 58
+  underline-colour sequence, but terminals without SGR 58 support can
+  apply its `;5;` parameter on its own — the blink attribute — and the
+  links flashed. The underline therefore takes the link text's colour.
+  The selected link adds reverse video over the underline.
 - While a link is selected, the status bar's note area shows
   `<index>/<total>  <destination as authored>` (R2Q5), e.g.
   `3/17  bible-books/genesis.md`. The scroll percentage stays. With no
@@ -351,7 +353,7 @@ Everything else is upstream glow, untouched (Q7).
 
 1. In the pager, the cursor keys move the selection between the visible
    links of a test corpus positionally (nearest link in the pressed
-   direction; →/← stay on the line), grey-underlined at rest and
+   direction; →/← stay on the line), underlined at rest and
    reverse-video highlighted when selected, never selecting an
    off-screen link; with no link below on the page, ↓ scrolls one line.
 2. No rendered document shows a URL after link text; with a link selected,

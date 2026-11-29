@@ -5,7 +5,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,7 +15,6 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/log"
-	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/fsnotify/fsnotify"
 	runewidth "github.com/mattn/go-runewidth"
 	"github.com/muesli/reflow/ansi"
@@ -246,19 +244,12 @@ func linksEqual(a, b []docLink) bool {
 }
 
 // refreshContent pushes the current content into the viewport — links
-// underlined in grey, the selected link additionally in reverse video —
+// underlined, the selected link additionally in reverse video —
 // preserving the scroll offset.
 func (m *pagerModel) refreshContent() {
 	s := m.cleanContent
 	if len(m.links) > 0 {
-		// adaptive returns an ansi.IndexedColor here (the palette
-		// index as a colour value); styleLinks needs the index as a
-		// string for the SGR 58 sequence.
-		grey := "246"
-		if ic, ok := m.common.styles.adaptive("240", "246").(xansi.IndexedColor); ok {
-			grey = strconv.Itoa(int(ic))
-		}
-		s = styleLinks(s, m.links, m.selIdx, grey)
+		s = styleLinks(s, m.links, m.selIdx)
 	}
 	y := m.viewport.YOffset()
 	m.viewport.SetContent(s)
@@ -638,20 +629,16 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 		body := string(utils.RemoveFrontmatter([]byte(msg.md.Body)))
 		return m, renderWithGlamour(m, body)
 
-	// A mouse click on a link selects it; clicking the already-selected
-	// link follows it, as Enter does (design F1). Wheel messages fall
-	// through to the viewport, which scrolls; the prune below then
-	// clears a selection whose link left the page.
+	// A mouse click on a link follows it, as Enter does (design F1).
+	// Wheel messages fall through to the viewport, which scrolls; the
+	// prune below then clears a selection whose link left the page.
 	case tea.MouseClickMsg:
 		if msg.Button == tea.MouseLeft {
 			if idx := m.linkAt(msg.X, msg.Y); idx >= 0 {
-				if idx == m.selIdx {
-					if cmd, ok := m.followSelected(); ok {
-						return m, cmd
-					}
-					return m, nil
-				}
 				m.selIdx = idx
+				if cmd, ok := m.followSelected(); ok {
+					return m, cmd
+				}
 				m.refreshContent()
 				return m, nil
 			}
@@ -852,7 +839,7 @@ func (m pagerModel) helpView() (s string) {
 	s += "\n"
 	s += "↑↓←→    move between links   " + "enter   follow link" + "\n"
 	s += "shift+←/→ history back/fwd   " + "q       quit" + "\n"
-	s += "mouse    wheel scrolls       " + "click   select link, again to follow" + "\n"
+	s += "mouse    wheel scrolls       " + "click   follow link" + "\n"
 
 	s = indent(s, 2)
 
