@@ -81,6 +81,12 @@ type pagerModel struct {
 	selIdx       int // selected link index, -1 for none
 	cleanContent string
 
+	// The last cell a mouse click was handled at, for treating
+	// motion-bit presses (some terminals) as clicks exactly once.
+	clickCellSet bool
+	clickX       int
+	clickY       int
+
 	// Browser-style history. entries[histIdx] is the current stop;
 	// renderedPath is the localPath of the last rendered document.
 	hist         []histEntry
@@ -199,6 +205,7 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 		m.selIdx = -1
 	}
 	m.cleanContent = msg.content
+	m.clickCellSet = false // a fresh page re-arms same-cell clicks
 	m.links = msg.links
 	m.anchors = msg.anchors
 	if m.selIdx >= len(m.links) {
@@ -254,6 +261,21 @@ func (m *pagerModel) refreshContent() {
 	y := m.viewport.YOffset()
 	m.viewport.SetContent(s)
 	m.viewport.SetYOffset(y)
+}
+
+// handleLinkClick follows the link at screen cell (x, y), if there is
+// one, and reports whether the click was consumed.
+func (m *pagerModel) handleLinkClick(x, y int) (tea.Cmd, bool) {
+	idx := m.linkAt(x, y)
+	if idx < 0 {
+		return nil, false
+	}
+	m.selIdx = idx
+	if cmd, ok := m.followSelected(); ok {
+		return cmd, true
+	}
+	m.refreshContent()
+	return nil, true
 }
 
 // linkAt returns the index of the link whose fragment covers the
@@ -634,15 +656,32 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 	// prune below then clears a selection whose link left the page.
 	case tea.MouseClickMsg:
 		if msg.Button == tea.MouseLeft {
-			if idx := m.linkAt(msg.X, msg.Y); idx >= 0 {
-				m.selIdx = idx
-				if cmd, ok := m.followSelected(); ok {
-					return m, cmd
-				}
-				m.refreshContent()
-				return m, nil
+			m.clickCellSet, m.clickX, m.clickY = true, msg.X, msg.Y
+			if cmd, ok := m.handleLinkClick(msg.X, msg.Y); ok {
+				return m, cmd
 			}
 		}
+
+	// Some terminals (Windows Terminal via ConPTY) report a button
+	// press with the motion bit set when the pointer moved to the
+	// cell first; the event decoder classifies such a press as a
+	// motion event, never a click, so clicks appear dead while the
+	// wheel (exempt from the motion bit) works. Treat a left-button
+	// motion as the press it is — once per cell, because the matching
+	// release can arrive as an identical motion event and a drag
+	// repeats cells.
+	case tea.MouseMotionMsg:
+		if msg.Button == tea.MouseLeft &&
+			(!m.clickCellSet || msg.X != m.clickX || msg.Y != m.clickY) {
+			m.clickCellSet, m.clickX, m.clickY = true, msg.X, msg.Y
+			if cmd, ok := m.handleLinkClick(msg.X, msg.Y); ok {
+				return m, cmd
+			}
+			return m, nil
+		}
+
+	case tea.MouseReleaseMsg:
+		m.clickCellSet = false
 
 	// The file was changed on disk and we're reloading it
 	case reloadMsg:

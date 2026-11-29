@@ -266,6 +266,40 @@ func TestPagerMouseClickFollows(t *testing.T) {
 	}
 }
 
+func TestPagerMouseMotionBitPress(t *testing.T) {
+	// Terminals that report a button press with the motion bit set
+	// (Windows Terminal via ConPTY) deliver it as a MouseMotionMsg,
+	// never a MouseClickMsg; it must still follow the link.
+	f := makeCorpus(t)
+	m := renderPager(t, f, 80, 24)
+	idx := -1
+	for i, l := range m.links {
+		if l.dest == "other.md" {
+			idx = i
+		}
+	}
+	if idx < 0 || len(m.links[idx].frags) == 0 {
+		t.Fatal("Other link not found")
+	}
+	fr := m.links[idx].frags[0]
+	motion := tea.MouseMotionMsg{X: fr.cstart + 1, Y: fr.line - m.viewport.YOffset(), Button: tea.MouseLeft}
+
+	m2, cmd := m.update(motion)
+	if cmd == nil {
+		t.Fatal("motion-bit press produced no follow command")
+	}
+	// The matching release can arrive as an identical motion event;
+	// it must not follow a second time.
+	if _, cmd := m2.update(motion); cmd != nil {
+		t.Fatal("identical second motion event followed again")
+	}
+	// A real release re-arms the cell.
+	m3, _ := m2.update(tea.MouseReleaseMsg{Button: tea.MouseLeft})
+	if _, cmd := m3.update(motion); cmd == nil {
+		t.Fatal("motion press after a release did not follow")
+	}
+}
+
 func TestPagerMouseWheelScrollsAndPrunes(t *testing.T) {
 	f := makeCorpus(t)
 	m := renderPager(t, f, 80, 10)

@@ -228,7 +228,13 @@ Mouse support is on by default in the TUI (the `mouse` config key, or
 - The wheel scrolls the viewport. As with any scroll, a selection whose
   link leaves the page clears.
 - Clicking a link follows it, exactly like Enter. Clicks elsewhere do
-  nothing.
+  nothing. (Some terminals — Windows Terminal via ConPTY — report a
+  press with the motion bit set when the pointer moved to the cell
+  first, and the event decoder classifies such a press as a motion
+  event rather than a click; the pager therefore also treats a
+  left-button motion event as a press, once per cell. The wheel is
+  exempt from the motion bit, which is why scrolling worked in those
+  terminals while clicks appeared dead.)
 
 ## F2 — Destination in the status bar
 
