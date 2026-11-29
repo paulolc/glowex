@@ -265,6 +265,25 @@ func (m *pagerModel) refreshContent() {
 	m.viewport.SetYOffset(y)
 }
 
+// linkAt returns the index of the link whose fragment covers the
+// screen cell (x, y), or -1. Screen row y maps to content line
+// y + viewport.YOffset() (the viewport starts at screen row 0); x is a
+// cell column in the rendered line, margin included.
+func (m *pagerModel) linkAt(x, y int) int {
+	if y < 0 || y >= m.viewport.Height() {
+		return -1
+	}
+	line := m.viewport.YOffset() + y
+	for i, l := range m.links {
+		for _, f := range l.frags {
+			if f.line == line && x >= f.cstart && x < f.cend {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
 // pruneSelection clears the selection when the selected link has scrolled
 // off the current page.
 func (m *pagerModel) pruneSelection() {
@@ -619,6 +638,25 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 		body := string(utils.RemoveFrontmatter([]byte(msg.md.Body)))
 		return m, renderWithGlamour(m, body)
 
+	// A mouse click on a link selects it; clicking the already-selected
+	// link follows it, as Enter does (design F1). Wheel messages fall
+	// through to the viewport, which scrolls; the prune below then
+	// clears a selection whose link left the page.
+	case tea.MouseClickMsg:
+		if msg.Button == tea.MouseLeft {
+			if idx := m.linkAt(msg.X, msg.Y); idx >= 0 {
+				if idx == m.selIdx {
+					if cmd, ok := m.followSelected(); ok {
+						return m, cmd
+					}
+					return m, nil
+				}
+				m.selIdx = idx
+				m.refreshContent()
+				return m, nil
+			}
+		}
+
 	// The file was changed on disk and we're reloading it
 	case reloadMsg:
 		return m, loadLocalMarkdown(&m.currentDocument)
@@ -814,6 +852,7 @@ func (m pagerModel) helpView() (s string) {
 	s += "\n"
 	s += "↑↓←→    move between links   " + "enter   follow link" + "\n"
 	s += "shift+←/→ history back/fwd   " + "q       quit" + "\n"
+	s += "mouse    wheel scrolls       " + "click   select link, again to follow" + "\n"
 
 	s = indent(s, 2)
 

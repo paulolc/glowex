@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"charm.land/glamour/v2"
+	runewidth "github.com/mattn/go-runewidth"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/text"
@@ -52,6 +53,9 @@ var schemeRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
 type spanFrag struct {
 	line       int
 	start, end int
+	// cstart and cend are the fragment's cell (display-width) columns
+	// within its line, for mouse hit-testing.
+	cstart, cend int
 }
 
 // docLink is a link in the rendered document, ready for the pager.
@@ -390,27 +394,20 @@ func buildLinkedContent(rendered string, links []srcLink, headings []headingInfo
 		spans[i] = [2]int{start, end}
 		located[i] = true
 	}
-	// Plain offset of each rendered line's start, for link positions.
-	lineStartPlain := []int{0}
-	for i := 0; i < len(pm.plain); i++ {
-		if pm.plain[i] == '\n' {
-			lineStartPlain = append(lineStartPlain, i+1)
-		}
-	}
 	for i, l := range links {
 		if !located[i] {
 			continue
 		}
-		line := pm.lineOfPlain[spans[i][0]]
-		col := spans[i][0]
-		if line < len(lineStartPlain) {
-			col -= lineStartPlain[line]
+		frags := fragsFor(pm, spans[i][0], spans[i][1])
+		line, col := 0, 0
+		if len(frags) > 0 {
+			line, col = frags[0].line, frags[0].cstart
 		}
 		out.links = append(out.links, docLink{
 			text:  l.text,
 			dest:  l.dest,
 			kind:  classifyDest(l.dest),
-			frags: fragsFor(pm, spans[i][0], spans[i][1]),
+			frags: frags,
 			line:  line,
 			col:   col,
 		})
@@ -606,10 +603,16 @@ func fragsFor(pm plainMap, start, end int) []spanFrag {
 			fragEnd--
 		}
 		if fragEnd > pos {
+			ls := pos
+			for ls > 0 && pm.plain[ls-1] != '\n' {
+				ls--
+			}
 			frags = append(frags, spanFrag{
-				line:  line,
-				start: pm.rawOfPlain[pos],
-				end:   pm.rawOfPlain[fragEnd],
+				line:   line,
+				start:  pm.rawOfPlain[pos],
+				end:    pm.rawOfPlain[fragEnd],
+				cstart: runewidth.StringWidth(pm.plain[ls:pos]),
+				cend:   runewidth.StringWidth(pm.plain[ls:fragEnd]),
 			})
 		}
 		pos = next

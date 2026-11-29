@@ -220,6 +220,17 @@ Enter follows the selected link:
   the forward chain, as in a browser.
 - Back from the oldest entry returns to the listing.
 
+### Mouse (Paulo, 2026-11-28)
+
+Mouse support is on by default in the TUI (the `mouse` config key, or
+`--mouse=false`, disables it; upstream glow defaulted it off).
+
+- The wheel scrolls the viewport. As with any scroll, a selection whose
+  link leaves the page clears.
+- Clicking a link selects it — its destination shows in the status bar
+  (F2). Clicking the already-selected link follows it, exactly like
+  Enter. Clicks elsewhere do nothing.
+
 ## F2 — Destination in the status bar
 
 - The text-side half is F1 step 4: no URL appears in the rendered document.

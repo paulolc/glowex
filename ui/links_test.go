@@ -148,3 +148,17 @@ func TestFindMatchWhitespace(t *testing.T) {
 		t.Fatalf("findMatch = %d,%d,%v (%q)", start, end, ok, plain[start:end])
 	}
 }
+
+func TestFragsForCellColumns(t *testing.T) {
+	// A box-drawing char is 3 bytes but 1 cell: fragment columns must
+	// be cell-based, or mouse hit-testing drifts on diagram lines.
+	pm := buildPlainMap("─ Genesis\n")
+	start := strings.Index(pm.plain, "Genesis")
+	frags := fragsFor(pm, start, start+len("Genesis"))
+	if len(frags) != 1 {
+		t.Fatalf("frags = %v, want 1", frags)
+	}
+	if frags[0].cstart != 2 || frags[0].cend != 9 {
+		t.Fatalf("cell columns = %d..%d, want 2..9", frags[0].cstart, frags[0].cend)
+	}
+}

@@ -236,6 +236,57 @@ func TestPagerStatusBarShowsHistoryHint(t *testing.T) {
 	}
 }
 
+func TestPagerMouseClickSelectAndFollow(t *testing.T) {
+	f := makeCorpus(t)
+	m := renderPager(t, f, 80, 24)
+	idx := -1
+	for i, l := range m.links {
+		if l.dest == "other.md" {
+			idx = i
+		}
+	}
+	if idx < 0 || len(m.links[idx].frags) == 0 {
+		t.Fatal("Other link not found")
+	}
+	fr := m.links[idx].frags[0]
+	click := tea.MouseClickMsg{X: fr.cstart + 1, Y: fr.line - m.viewport.YOffset(), Button: tea.MouseLeft}
+
+	// A click on empty space selects nothing.
+	m2, _ := m.update(tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft})
+	if m2.selIdx != -1 {
+		t.Fatalf("click on empty space: selIdx = %d, want -1", m2.selIdx)
+	}
+	// First click selects.
+	m, _ = m.update(click)
+	if m.selIdx != idx {
+		t.Fatalf("click: selIdx = %d, want %d", m.selIdx, idx)
+	}
+	// Clicking the selected link follows it (a command comes back).
+	_, cmd := m.update(click)
+	if cmd == nil {
+		t.Fatal("second click on the selected link produced no follow command")
+	}
+}
+
+func TestPagerMouseWheelScrollsAndPrunes(t *testing.T) {
+	f := makeCorpus(t)
+	m := renderPager(t, f, 80, 10)
+	m.moveLink(dirDown)
+	if m.selIdx != 0 {
+		t.Fatalf("selIdx = %d, want 0", m.selIdx)
+	}
+	wheel := tea.MouseWheelMsg{Button: tea.MouseWheelDown}
+	for i := 0; i < 20 && m.viewport.YOffset() < 12; i++ {
+		m, _ = m.update(wheel)
+	}
+	if m.viewport.YOffset() == 0 {
+		t.Fatal("mouse wheel did not scroll")
+	}
+	if m.selIdx != -1 {
+		t.Fatalf("selection should clear after its link scrolled off, got %d", m.selIdx)
+	}
+}
+
 func TestPagerFollowAndHistory(t *testing.T) {
 	f := makeCorpus(t)
 	m := renderPager(t, f, 80, 24)
