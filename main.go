@@ -251,6 +251,16 @@ func execute(cmd *cobra.Command, args []string) error {
 				return runTUI(p, "")
 			}
 		}
+		// glowex: launching on a single file opens the TUI by default.
+		// Printing remains the behaviour when either stream is not a
+		// terminal (pipes, redirection, scripts) or a pager was
+		// requested. Both streams are gated: a terminal on stdout with
+		// stdin redirected (e.g. /dev/null) must not open a TUI that
+		// can never receive a keypress.
+		if args[0] != "-" && !pager &&
+			term.IsTerminal(int(os.Stdout.Fd())) && term.IsTerminal(int(os.Stdin.Fd())) {
+			tui = true
+		}
 		fallthrough
 
 	// CLI
