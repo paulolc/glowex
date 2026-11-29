@@ -30,7 +30,12 @@ centred column and code left unwrapped.
 ## Scope
 
 Four features, all in the TUI pager only. The CLI print path keeps glow's
-existing behaviour.
+existing behaviour when it is used — but launching glowex on a single
+file now opens the TUI by default (Paulo, 2026-11-28): when both stdin
+and stdout are terminals, a file argument routes to the TUI without
+needing `-t`. Printing remains the behaviour when either stream is not
+a terminal (pipes, redirection, scripts), for `-` (stdin), and when a
+pager (`-p`) is requested.
 
 - **F0 — Implicit links** (round D, D1–D6): the flagship feature
 - **F1 — Link walking and following** (Q2–Q5, R2Q2–R2Q4, R2Q7, R2Q8)
@@ -157,18 +162,24 @@ On each render, the pager builds the document's link table:
 The link table is rebuilt on every re-render (resize, reload), and the
 selection is preserved by link index when the table is identical.
 
-### The walk (R2Q2, as amended by Paulo)
+### The walk (R2Q2, as amended by Paulo; positional amendment 2026-11-28)
 
-The walk is **page-local**. The selection never jumps to an off-screen link.
+The walk is **page-local** and **positional**. The selection never jumps
+to an off-screen link. Each cursor key moves the selection to the
+nearest visible link in that direction; a link's position is its first
+fragment's (line, column):
 
-- **↓ with no selection:** select the first visible link; if the page has
-  no visible link, scroll down one line.
-- **↓ with a selection:** if a visible link exists below the selected link
-  within the current page, select the next such link. Otherwise — the
-  selected link is the last visible link — scroll down one line instead.
-  Repeated ↓ keeps line-scrolling; links entering the page become
-  selectable as they appear.
-- **↑** mirrors ↓ exactly.
+- **↓** selects the visible link on the nearest line below the selected
+  link's line; if several links share that line, the one whose column is
+  nearest the selected link's column. **↑** mirrors it.
+- **→** selects the next visible link to the right **on the same line**;
+  if there is none, it does nothing. **←** mirrors it.
+- **With no selection:** ↓ selects the first visible link, ↑ the last
+  visible link; ←/→ do nothing.
+- **↓/↑ with no visible link in that direction** line-scroll one line
+  instead (the reading-flow falloff): repeated presses keep scrolling,
+  and links entering the page become selectable as they appear. ←/→
+  never scroll.
 - Selection follows scrolling only in this sense: when the selected link's
   span leaves the page (by any scroll), the selection clears. *(Ada's
   default, flagged for review: the alternative — remembering the link and
@@ -177,7 +188,8 @@ The walk is **page-local**. The selection never jumps to an off-screen link.
   in glow today (R2Q2). In a document with no links at all, ↑/↓ scroll
   lines, so the arrows are never dead (R2Q2).
 - The selected link is drawn in reverse video across all its span
-  fragments, over glamour's link styling (R2Q4). Selecting a link scrolls
+  fragments, over glamour's link styling (R2Q4) and over the grey
+  underline every link carries at rest (F2). Selecting a link scrolls
   nothing by itself: by construction the selected link is always visible.
 
 ### Following (Q2, R2Q7)
@@ -199,8 +211,10 @@ Enter follows the selected link:
 
 ### History (Q3)
 
-- ← goes back, → goes forward (these replace the pager's current
-  "← exits to listing"; esc keeps that meaning).
+- **shift+←** goes back, **shift+→** goes forward (plain ←/→ move the
+  link selection positionally — see The walk; these replace the pager's
+  original "← exits to listing"; esc keeps that meaning). The status bar
+  carries a left-anchored hint after the logo: `⇧←/⇧→ history`.
 - Entries record document path, scroll offset, and selected link index, so
   back restores the page as it was. Cap 100 entries; a new follow truncates
   the forward chain, as in a browser.
@@ -209,11 +223,16 @@ Enter follows the selected link:
 ## F2 — Destination in the status bar
 
 - The text-side half is F1 step 4: no URL appears in the rendered document.
-  Links keep glamour's link styling (and its OSC 8 wrapping).
+  Links keep glamour's link styling (and its OSC 8 wrapping), and at rest
+  every link additionally carries a **grey underline** — dark grey
+  (palette 240) on light backgrounds, light grey (246) on dark — so a
+  link is identifiable without being selected (Paulo, 2026-11-28). The
+  selected link adds reverse video over the underline.
 - While a link is selected, the status bar's note area shows
   `<index>/<total>  <destination as authored>` (R2Q5), e.g.
   `3/17  bible-books/genesis.md`. The scroll percentage stays. With no
-  selection, the status bar is glow's original.
+  selection, the note area shows glow's original document note; the
+  `⇧←/⇧→ history` hint by the logo is always present (F1).
 - A destination longer than the bar is truncated from the left (the tail of
   a URL is the informative part), with a `…` marker. *(Ada's default,
   flagged for review.)*
@@ -294,9 +313,11 @@ Everything else is upstream glow, untouched (Q7).
   longest-wins); matches inside a fenced code block; no match inside an
   inline code span, a heading, or an explicit link's text; the same string
   linked in one section and plain in another.
-- **Unit — walk:** the page-local rules of F1 as a state machine over
-  synthetic link tables and viewports: first selection, boundary scroll,
-  selection clearing off-page, no-link documents.
+- **Unit — walk:** the page-local, positional rules of F1 as a state
+  machine over synthetic link tables and viewports: first selection,
+  directional moves (nearest below/above, same-line right/left, no-move
+  at a line's end), boundary scroll, selection clearing off-page,
+  no-link documents.
 - **Unit — history:** push/back/forward/truncate/cap, restore of scroll
   and selection.
 - **Manual/PTY:** build, run against an interlinked corpus (the mdh
@@ -317,14 +338,17 @@ Everything else is upstream glow, untouched (Q7).
 
 ## Success criteria
 
-1. In the pager, ↓/↑ walk the visible links of a test corpus in order,
-   reverse-video highlighted, never selecting an off-screen link; at the
-   page's last visible link, ↓ scrolls one line.
+1. In the pager, the cursor keys move the selection between the visible
+   links of a test corpus positionally (nearest link in the pressed
+   direction; →/← stay on the line), grey-underlined at rest and
+   reverse-video highlighted when selected, never selecting an
+   off-screen link; with no link below on the page, ↓ scrolls one line.
 2. No rendered document shows a URL after link text; with a link selected,
    the status bar shows `i/n` and the as-authored destination.
-3. Enter on a relative link opens the target document; ← returns to the
-   previous document at its prior scroll and selection; → goes forward
-   again. Enter on a missing target changes nothing and shows a message.
+3. Enter on a relative link opens the target document; shift+← returns
+   to the previous document at its prior scroll and selection; shift+→
+   goes forward again. Enter on a missing target changes nothing and
+   shows a message.
 4. On a 120-column terminal with default config, prose wraps at 80 and the
    column is centred (20-space margins: (120−80)/2);
    a 100-char code line starts at the prose left edge, unwrapped, clipped

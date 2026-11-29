@@ -36,7 +36,9 @@ in `docs/glowex-design.md`.
 - **Page** — the slice of the rendered document currently on screen (the
   viewport's visible lines). Not a file, not a document.
 - **Link walking** — moving the selection between links with the cursor keys,
-  page-locally: the selection never jumps to a link outside the current page.
+  page-locally and positionally: each key moves to the nearest visible link
+  in that direction (→/← stay on the current line), and the selection never
+  jumps to a link outside the current page.
 - **History** — the browser-style back/forward chain of visited documents
   (and anchor positions) within one session.
 - **Column** — the centred text column in the pager: the configured width

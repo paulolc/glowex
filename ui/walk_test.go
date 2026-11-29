@@ -109,8 +109,8 @@ func TestPagerWalkPageLocal(t *testing.T) {
 	if m.selIdx != -1 {
 		t.Fatalf("initial selIdx = %d, want -1", m.selIdx)
 	}
-	if !m.walkLink(1) {
-		t.Fatal("walkLink should consume the key when links exist")
+	if !m.moveLink(dirDown) {
+		t.Fatal("moveLink should consume the key when links exist")
 	}
 	if m.selIdx != 0 {
 		t.Fatalf("first walk selIdx = %d, want 0", m.selIdx)
@@ -121,7 +121,7 @@ func TestPagerWalkPageLocal(t *testing.T) {
 	scrolled := false
 	for i := 0; i < 50; i++ {
 		before := m.selIdx
-		m.walkLink(1)
+		m.moveLink(dirDown)
 		if m.viewport.YOffset() != prevY {
 			scrolled = true
 			if m.selIdx >= 0 && m.links[m.selIdx].firstLine() >= m.viewport.YOffset()+m.viewport.Height() {
@@ -140,7 +140,7 @@ func TestPagerWalkPageLocal(t *testing.T) {
 	// Walk back up: eventually selection returns to a visible link and
 	// scrolling up happens at the first visible link.
 	for i := 0; i < 200 && m.viewport.YOffset() > 0; i++ {
-		m.walkLink(-1)
+		m.moveLink(dirUp)
 	}
 	if m.viewport.YOffset() != 0 {
 		t.Fatalf("after walking up, YOffset = %d, want 0", m.viewport.YOffset())
@@ -150,7 +150,7 @@ func TestPagerWalkPageLocal(t *testing.T) {
 func TestPagerSelectionClearsOffPage(t *testing.T) {
 	f := makeCorpus(t)
 	m := renderPager(t, f, 80, 10)
-	m.walkLink(1)
+	m.moveLink(dirDown)
 	if m.selIdx != 0 {
 		t.Fatalf("selIdx = %d", m.selIdx)
 	}
@@ -158,6 +158,81 @@ func TestPagerSelectionClearsOffPage(t *testing.T) {
 	m.pruneSelection()
 	if m.selIdx != -1 {
 		t.Fatalf("selection should clear off-page, got %d", m.selIdx)
+	}
+}
+
+func TestPagerPositionalWalk(t *testing.T) {
+	f := makeCorpus(t)
+	m := renderPager(t, f, 80, 24)
+	// Page 1 has four links on one rendered line, in order: Jeremiah
+	// (implicit), Genesis (implicit), Other, Missing.
+	if len(m.links) < 4 {
+		t.Fatalf("links = %d, want at least 4", len(m.links))
+	}
+	m.moveLink(dirDown)
+	if m.selIdx != 0 {
+		t.Fatalf("down from nothing: selIdx = %d, want 0", m.selIdx)
+	}
+	// Right walks the line; a further right at the last link on the
+	// line does nothing.
+	for want := 1; want <= 3; want++ {
+		m.moveLink(dirRight)
+		if m.selIdx != want {
+			t.Fatalf("right: selIdx = %d, want %d", m.selIdx, want)
+		}
+	}
+	m.moveLink(dirRight)
+	if m.selIdx != 3 {
+		t.Fatalf("right at line end: selIdx = %d, want 3 (no move)", m.selIdx)
+	}
+	m.moveLink(dirLeft)
+	if m.selIdx != 2 {
+		t.Fatalf("left: selIdx = %d, want 2", m.selIdx)
+	}
+	// Down from Other: no link below on this page (the diagram is
+	// off-page), so the view scrolls a line and the selection stays.
+	m.moveLink(dirDown)
+	if m.viewport.YOffset() != 1 {
+		t.Fatalf("down at last row of links: YOffset = %d, want 1 (scrolled)", m.viewport.YOffset())
+	}
+	if m.selIdx != 2 {
+		t.Fatalf("selection after scroll = %d, want 2", m.selIdx)
+	}
+	// Up mirrors: no link above, so it scrolls back.
+	m.moveLink(dirUp)
+	if m.viewport.YOffset() != 0 {
+		t.Fatalf("up: YOffset = %d, want 0", m.viewport.YOffset())
+	}
+}
+
+func TestStyleLinksUnderline(t *testing.T) {
+	content := "See Genesis and Other here.\n"
+	links := []docLink{
+		{text: "Genesis", dest: "genesis.md", frags: []spanFrag{{line: 0, start: 4, end: 11}}},
+		{text: "Other", dest: "other.md", frags: []spanFrag{{line: 0, start: 16, end: 21}}},
+	}
+	out := styleLinks(content, links, -1, "246")
+	if !strings.Contains(out, "\x1b[4m\x1b[58;5;246m") {
+		t.Errorf("unselected links not grey-underlined: %q", out)
+	}
+	if strings.Contains(out, revVideoOn) {
+		t.Errorf("nothing selected, but reverse video present: %q", out)
+	}
+	if buildPlainMap(out).plain != content {
+		t.Errorf("styling changed the text: %q", buildPlainMap(out).plain)
+	}
+	out = styleLinks(content, links, 1, "246")
+	if !strings.Contains(out, revVideoOn) {
+		t.Errorf("selected link not reverse-video: %q", out)
+	}
+}
+
+func TestPagerStatusBarShowsHistoryHint(t *testing.T) {
+	f := makeCorpus(t)
+	m := renderPager(t, f, 80, 24)
+	plain := buildPlainMap(m.View()).plain
+	if !strings.Contains(plain, "⇧←/⇧→ history") {
+		t.Errorf("status bar lacks the history hint; view plain:\n%s", plain)
 	}
 }
 
@@ -386,8 +461,10 @@ func TestPagerCodeLinesClipAtTerminalEdge(t *testing.T) {
 
 func TestPagerStatusBarShowsDestination(t *testing.T) {
 	f := makeCorpus(t)
-	m := renderPager(t, f, 80, 24)
-	m.walkLink(1)
+	// Wide terminal: with the history hint also on the bar, an 80-cell
+	// bar would truncate this destination (design F2); at 120 it fits.
+	m := renderPager(t, f, 120, 24)
+	m.moveLink(dirDown)
 	view := m.View()
 	plain := buildPlainMap(view).plain
 	want := "1/" + itoa(len(m.links)) + "  " + m.links[0].dest

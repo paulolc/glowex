@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	"charm.land/glamour/v2"
@@ -59,6 +60,9 @@ type docLink struct {
 	dest string // as authored
 	kind linkKind
 	frags []spanFrag
+	// line and col give the position of the link's first fragment
+	// (rendered line, plain-text column) for positional navigation.
+	line, col int
 }
 
 // firstLine returns the first rendered line the link touches, or -1.
@@ -386,15 +390,29 @@ func buildLinkedContent(rendered string, links []srcLink, headings []headingInfo
 		spans[i] = [2]int{start, end}
 		located[i] = true
 	}
+	// Plain offset of each rendered line's start, for link positions.
+	lineStartPlain := []int{0}
+	for i := 0; i < len(pm.plain); i++ {
+		if pm.plain[i] == '\n' {
+			lineStartPlain = append(lineStartPlain, i+1)
+		}
+	}
 	for i, l := range links {
 		if !located[i] {
 			continue
+		}
+		line := pm.lineOfPlain[spans[i][0]]
+		col := spans[i][0]
+		if line < len(lineStartPlain) {
+			col -= lineStartPlain[line]
 		}
 		out.links = append(out.links, docLink{
 			text:  l.text,
 			dest:  l.dest,
 			kind:  classifyDest(l.dest),
 			frags: fragsFor(pm, spans[i][0], spans[i][1]),
+			line:  line,
+			col:   col,
 		})
 	}
 
@@ -604,12 +622,18 @@ const (
 	revVideoOff = "\x1b[27m"
 )
 
-// highlightLink returns content with the link's fragments wrapped in
-// reverse video. Resets inside a fragment re-assert reverse video so the
-// highlight survives glamour's own styling. Fragment offsets are byte
-// offsets into the whole content string.
-func highlightLink(content string, link docLink) string {
-	if len(link.frags) == 0 {
+// fragStyle pairs a fragment with the SGR sequences wrapping it.
+type fragStyle struct {
+	frag    spanFrag
+	on, off string
+}
+
+// applyFragStyles wraps each styled fragment in its on/off sequences.
+// Resets inside a fragment re-assert the sequences so the styling
+// survives glamour's own. Fragment offsets are byte offsets into the
+// whole content string.
+func applyFragStyles(content string, styled []fragStyle) string {
+	if len(styled) == 0 {
 		return content
 	}
 	lines := strings.Split(content, "\n")
@@ -619,9 +643,9 @@ func highlightLink(content string, link docLink) string {
 		lineStart[i] = off
 		off += len(ln) + 1
 	}
-	byLine := map[int][]spanFrag{}
-	for _, f := range link.frags {
-		byLine[f.line] = append(byLine[f.line], f)
+	byLine := map[int][]fragStyle{}
+	for _, fs := range styled {
+		byLine[fs.frag.line] = append(byLine[fs.frag.line], fs)
 	}
 	for ln, frags := range byLine {
 		if ln < 0 || ln >= len(lines) {
@@ -630,16 +654,47 @@ func highlightLink(content string, link docLink) string {
 		line := lines[ln]
 		base := lineStart[ln]
 		// Apply right to left so earlier offsets stay valid.
-		for i := len(frags) - 1; i >= 0; i-- {
-			f := frags[i]
-			s, e := f.start-base, f.end-base
+		sort.Slice(frags, func(a, b int) bool { return frags[a].frag.start > frags[b].frag.start })
+		for _, fs := range frags {
+			s, e := fs.frag.start-base, fs.frag.end-base
 			if s < 0 || e > len(line) || s >= e {
 				continue
 			}
-			frag := strings.ReplaceAll(line[s:e], "\x1b[0m", "\x1b[0m"+revVideoOn)
-			line = line[:s] + revVideoOn + frag + revVideoOff + line[e:]
+			frag := strings.ReplaceAll(line[s:e], "\x1b[0m", "\x1b[0m"+fs.on)
+			line = line[:s] + fs.on + frag + fs.off + line[e:]
 		}
 		lines[ln] = line
 	}
 	return strings.Join(lines, "\n")
+}
+
+// highlightLink returns content with the link's fragments wrapped in
+// reverse video.
+func highlightLink(content string, link docLink) string {
+	styled := make([]fragStyle, 0, len(link.frags))
+	for _, f := range link.frags {
+		styled = append(styled, fragStyle{f, revVideoOn, revVideoOff})
+	}
+	return applyFragStyles(content, styled)
+}
+
+// styleLinks returns content with every link's fragments underlined in
+// grey (the affordance that identifies a link at rest) and the selected
+// link, if any, additionally wrapped in reverse video. grey is a
+// 256-colour palette index, chosen by the caller for the background.
+func styleLinks(content string, links []docLink, sel int, grey string) string {
+	ulOn := "\x1b[4m\x1b[58;5;" + grey + "m"
+	ulOff := "\x1b[59m\x1b[24m"
+	styled := make([]fragStyle, 0, len(links))
+	for i, l := range links {
+		on, off := ulOn, ulOff
+		if i == sel {
+			on = revVideoOn + ulOn
+			off = ulOff + revVideoOff
+		}
+		for _, f := range l.frags {
+			styled = append(styled, fragStyle{f, on, off})
+		}
+	}
+	return applyFragStyles(content, styled)
 }

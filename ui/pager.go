@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/log"
+	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/fsnotify/fsnotify"
 	runewidth "github.com/mattn/go-runewidth"
 	"github.com/muesli/reflow/ansi"
@@ -243,12 +245,20 @@ func linksEqual(a, b []docLink) bool {
 	return true
 }
 
-// refreshContent pushes the current content into the viewport, with the
-// selected link highlighted, preserving the scroll offset.
+// refreshContent pushes the current content into the viewport — links
+// underlined in grey, the selected link additionally in reverse video —
+// preserving the scroll offset.
 func (m *pagerModel) refreshContent() {
 	s := m.cleanContent
-	if m.selIdx >= 0 && m.selIdx < len(m.links) {
-		s = highlightLink(s, m.links[m.selIdx])
+	if len(m.links) > 0 {
+		// adaptive returns an ansi.IndexedColor here (the palette
+		// index as a colour value); styleLinks needs the index as a
+		// string for the SGR 58 sequence.
+		grey := "246"
+		if ic, ok := m.common.styles.adaptive("240", "246").(xansi.IndexedColor); ok {
+			grey = strconv.Itoa(int(ic))
+		}
+		s = styleLinks(s, m.links, m.selIdx, grey)
 	}
 	y := m.viewport.YOffset()
 	m.viewport.SetContent(s)
@@ -268,49 +278,126 @@ func (m *pagerModel) pruneSelection() {
 	}
 }
 
-// walkLink implements the page-local link walk (design F1). It returns
-// false when the document has no links at all, letting the key fall
-// through to ordinary line scrolling.
-func (m *pagerModel) walkLink(dir int) bool {
+// linkDir is a direction for positional link navigation.
+type linkDir int
+
+const (
+	dirUp linkDir = iota
+	dirDown
+	dirLeft
+	dirRight
+)
+
+// moveLink moves the link selection positionally (design F1): down goes
+// to the nearest link below the current one, right to the next link to
+// the right on the same line, and so on — page-local, only links visible
+// on the current page participate. It returns false when the document
+// has no links at all, letting the key fall through to ordinary
+// scrolling.
+//
+// With no selection, down selects the first visible link and up the
+// last; left and right do nothing. Down or up with no further link in
+// that direction line-scrolls instead (the reading-flow falloff); left
+// or right with no link in that direction does nothing.
+func (m *pagerModel) moveLink(dir linkDir) bool {
 	if len(m.links) == 0 {
 		return false
 	}
 	top := m.viewport.YOffset()
 	bottom := top + m.viewport.Height()
+	visible := func(i int) bool { return m.links[i].visibleIn(top, bottom) }
+
 	sel := m.selIdx
-	if sel < 0 || sel >= len(m.links) || !m.links[sel].visibleIn(top, bottom) {
-		sel = -1
+	if sel < 0 || sel >= len(m.links) || !visible(sel) {
+		// No live selection: down/up enter the page's links.
+		switch dir {
+		case dirDown:
+			for j := range m.links {
+				if visible(j) {
+					m.selIdx = j
+					m.refreshContent()
+					return true
+				}
+			}
+			return false
+		case dirUp:
+			for j := len(m.links) - 1; j >= 0; j-- {
+				if visible(j) {
+					m.selIdx = j
+					m.refreshContent()
+					return true
+				}
+			}
+			return false
+		default:
+			return true // left/right with no selection: nothing
+		}
 	}
 
-	if dir > 0 {
-		for j := sel + 1; j < len(m.links); j++ {
-			if m.links[j].visibleIn(top, bottom) {
-				m.selIdx = j
-				m.refreshContent()
-				return true
-			}
+	cur := m.links[sel]
+	best := -1
+	bestScore := [3]int{}
+	for j, l := range m.links {
+		if j == sel || !visible(j) {
+			continue
 		}
-		m.selIdx = sel
-		m.viewport.ScrollDown(1)
-		m.pruneSelection()
+		var score [3]int
+		switch dir {
+		case dirDown:
+			if l.line <= cur.line {
+				continue
+			}
+			score = [3]int{l.line - cur.line, abs(l.col - cur.col), l.col}
+		case dirUp:
+			if l.line >= cur.line {
+				continue
+			}
+			score = [3]int{cur.line - l.line, abs(l.col - cur.col), l.col}
+		case dirRight:
+			if l.line != cur.line || l.col <= cur.col {
+				continue
+			}
+			score = [3]int{l.col - cur.col, 0, 0}
+		case dirLeft:
+			if l.line != cur.line || l.col >= cur.col {
+				continue
+			}
+			score = [3]int{cur.col - l.col, 0, 0}
+		}
+		if best < 0 || scoreLess(score, bestScore) {
+			best, bestScore = j, score
+		}
+	}
+	if best >= 0 {
+		m.selIdx = best
+		m.refreshContent()
 		return true
 	}
-
-	start := len(m.links) - 1
-	if sel >= 0 {
-		start = sel - 1
+	switch dir {
+	case dirDown:
+		m.viewport.ScrollDown(1)
+		m.pruneSelection()
+	case dirUp:
+		m.viewport.ScrollUp(1)
+		m.pruneSelection()
 	}
-	for j := start; j >= 0; j-- {
-		if m.links[j].visibleIn(top, bottom) {
-			m.selIdx = j
-			m.refreshContent()
-			return true
+	return true
+}
+
+func abs(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+
+func scoreLess(a, b [3]int) bool {
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] < b[i]
 		}
 	}
-	m.selIdx = sel
-	m.viewport.ScrollUp(1)
-	m.pruneSelection()
-	return true
+	return false
 }
 
 // captureCurrentEntry records the live view state into the current
@@ -481,12 +568,22 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 			m.toggleHelp()
 
 		case "down":
-			if m.walkLink(1) {
+			if m.moveLink(dirDown) {
 				return m, nil
 			}
 
 		case "up":
-			if m.walkLink(-1) {
+			if m.moveLink(dirUp) {
+				return m, nil
+			}
+
+		case "left":
+			if m.moveLink(dirLeft) {
+				return m, nil
+			}
+
+		case "right":
+			if m.moveLink(dirRight) {
 				return m, nil
 			}
 
@@ -496,13 +593,13 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 			}
 			return m, nil
 
-		case "left":
+		case "shift+left":
 			if cmd, ok := m.historyMove(-1); ok {
 				return m, cmd
 			}
 			return m, nil
 
-		case "right":
+		case "shift+right":
 			if cmd, ok := m.historyMove(1); ok {
 				return m, cmd
 			}
@@ -572,12 +669,13 @@ func (m pagerModel) View() string {
 // "<index>/<total>  <destination as authored>". A destination too long
 // for the bar is truncated from the left — the tail of a path or URL is
 // the informative part (design F2).
-func (m pagerModel) linkNote(logo, scrollPercent, helpNote string) string {
+func (m pagerModel) linkNote(logo, histHint, scrollPercent, helpNote string) string {
 	link := m.links[m.selIdx]
 	prefix := fmt.Sprintf("%d/%d  ", m.selIdx+1, len(m.links))
 	dest := link.dest
 	avail := m.common.width -
 		ansi.PrintableRuneWidth(logo) -
+		ansi.PrintableRuneWidth(histHint) -
 		ansi.PrintableRuneWidth(scrollPercent) -
 		ansi.PrintableRuneWidth(helpNote) -
 		ansi.PrintableRuneWidth(prefix) - 2 // the spaces the bar wraps around the note
@@ -631,19 +729,30 @@ func (m pagerModel) statusBarView(b *strings.Builder) {
 		helpNote = styles.statusBarHelpStyle(" ? Help ")
 	}
 
+	// glowex: history-navigation hint, left-anchored after the logo
+	// (design F1).
+	histHintText := " ⇧←/⇧→ history "
+	var histHint string
+	if showStatusMessage {
+		histHint = styles.statusBarMessageStyle(histHintText)
+	} else {
+		histHint = styles.statusBarNoteStyle(histHintText)
+	}
+
 	// Note
 	var note string
 	if showStatusMessage {
 		note = m.statusMessage
 	} else if m.selIdx >= 0 && m.selIdx < len(m.links) {
 		// glowex: show the selected link's destination (design F2).
-		note = m.linkNote(logo, scrollPercent, helpNote)
+		note = m.linkNote(logo, histHint, scrollPercent, helpNote)
 	} else {
 		note = m.currentDocument.Note
 	}
 	note = truncate.StringWithTail(" "+note+" ", uint(max(0, //nolint:gosec
 		m.common.width-
 			ansi.PrintableRuneWidth(logo)-
+			ansi.PrintableRuneWidth(histHint)-
 			ansi.PrintableRuneWidth(scrollPercent)-
 			ansi.PrintableRuneWidth(helpNote),
 	)), ellipsis)
@@ -657,6 +766,7 @@ func (m pagerModel) statusBarView(b *strings.Builder) {
 	padding := max(0,
 		m.common.width-
 			ansi.PrintableRuneWidth(logo)-
+			ansi.PrintableRuneWidth(histHint)-
 			ansi.PrintableRuneWidth(note)-
 			ansi.PrintableRuneWidth(scrollPercent)-
 			ansi.PrintableRuneWidth(helpNote),
@@ -668,8 +778,9 @@ func (m pagerModel) statusBarView(b *strings.Builder) {
 		emptySpace = styles.statusBarNoteStyle(emptySpace)
 	}
 
-	fmt.Fprintf(b, "%s%s%s%s%s",
+	fmt.Fprintf(b, "%s%s%s%s%s%s",
 		logo,
+		histHint,
 		note,
 		emptySpace,
 		scrollPercent,
@@ -701,8 +812,8 @@ func (m pagerModel) helpView() (s string) {
 	}
 
 	s += "\n"
-	s += "↑/↓      walk links          " + "enter   follow link" + "\n"
-	s += "←/→      history back/fwd    " + "q       quit" + "\n"
+	s += "↑↓←→    move between links   " + "enter   follow link" + "\n"
+	s += "shift+←/→ history back/fwd   " + "q       quit" + "\n"
 
 	s = indent(s, 2)
 
