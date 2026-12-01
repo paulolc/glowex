@@ -27,6 +27,12 @@ func TestGlowFlags(t *testing.T) {
 				return width == 40
 			},
 		},
+		{
+			args: []string{"--max-indent", "12"},
+			check: func() bool {
+				return maxIndent == 12
+			},
+		},
 	}
 
 	for _, v := range tt {

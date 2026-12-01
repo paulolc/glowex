@@ -40,6 +40,7 @@ var (
 	style            string
 	width            uint
 	configuredWidth  uint // width as configured, before terminal-size resolution (TUI column)
+	maxIndent        uint // cap for the TUI column's centring indent
 	implicitLinks    bool
 	showAllFiles     bool
 	showLineNumbers  bool
@@ -169,6 +170,7 @@ func validateOptions(cmd *cobra.Command) error {
 	// grab config values from Viper
 	width = viper.GetUint("width")
 	configuredWidth = width
+	maxIndent = viper.GetUint("max-indent")
 	implicitLinks = viper.GetBool("implicit_links")
 	mouse = viper.GetBool("mouse")
 	pager = viper.GetBool("pager")
@@ -385,6 +387,7 @@ func runTUI(path string, content string) error {
 	} else {
 		cfg.GlamourMaxWidth = 80
 	}
+	cfg.MaxIndent = maxIndent
 	cfg.ImplicitLinks = implicitLinks
 	cfg.EnableMouse = mouse
 	cfg.PreserveNewLines = preserveNewLines
@@ -430,6 +433,7 @@ func init() {
 	rootCmd.Flags().BoolVarP(&tui, "tui", "t", false, "display with tui")
 	rootCmd.Flags().StringVarP(&style, "style", "s", "auto", "style name or JSON path")
 	rootCmd.Flags().UintVarP(&width, "width", "w", 0, "word-wrap at width (set to 0 to disable)")
+	rootCmd.Flags().UintVar(&maxIndent, "max-indent", 50, "cap the centred column's left indent (TUI-mode only)")
 	rootCmd.Flags().BoolVarP(&showAllFiles, "all", "a", false, "show system files and directories (TUI-mode only)")
 	rootCmd.Flags().BoolVarP(&showLineNumbers, "line-numbers", "l", false, "show line numbers (TUI-mode only)")
 	rootCmd.Flags().BoolVarP(&preserveNewLines, "preserve-new-lines", "n", false, "preserve newlines in the output")
@@ -441,6 +445,7 @@ func init() {
 	_ = viper.BindPFlag("tui", rootCmd.Flags().Lookup("tui"))
 	_ = viper.BindPFlag("style", rootCmd.Flags().Lookup("style"))
 	_ = viper.BindPFlag("width", rootCmd.Flags().Lookup("width"))
+	_ = viper.BindPFlag("max-indent", rootCmd.Flags().Lookup("max-indent"))
 	_ = viper.BindPFlag("debug", rootCmd.Flags().Lookup("debug"))
 	_ = viper.BindPFlag("mouse", rootCmd.Flags().Lookup("mouse"))
 	_ = viper.BindPFlag("preserveNewLines", rootCmd.Flags().Lookup("preserve-new-lines"))
@@ -450,6 +455,7 @@ func init() {
 	viper.SetDefault("style", "auto")
 	viper.SetDefault("mouse", true)
 	viper.SetDefault("width", 0)
+	viper.SetDefault("max-indent", 50)
 	viper.SetDefault("all", true)
 	viper.SetDefault("implicit_links", true)
 
