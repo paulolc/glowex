@@ -57,6 +57,11 @@ at the backlog item it belongs to.
   (endnotes)? How long may a note be, and how do colliding notes
   stack? Do markers join the link walk, and what does following one
   do? How do sidenotes share the margin with `max-indent`?
+- **B9 (scrollable code blocks):** which blocks qualify — code
+  only, or box diagrams too? How is a block focused and unfocused,
+  and which keys pan? Is the pan offset remembered per block? What
+  does the overflow indicator look like? How do links inside a
+  panned block behave?
 
 ## B1 — Table of contents
 
@@ -302,6 +307,35 @@ markers land close together; whether markers join the link walk
 and what following one does (highlight the note? jump in fallback
 mode only?); interaction with `max-indent`, which already competes
 for the same margin space.
+
+## B9 — Scrollable code blocks past the terminal limit
+
+Status: proposed.
+
+Code and preformatted blocks are never wrapped and never clipped at
+the column (settled rule); they run to the terminal's right edge —
+and are hard-clipped there. A line longer than the terminal is
+therefore cut off, and its overflow cannot be read at all. This
+item makes such a block horizontally scrollable: when a block
+contains lines wider than the space available to it (terminal width
+minus the centred margin), the block can be panned sideways to
+reveal the rest of its lines, with an indicator showing that more
+content exists off the right edge (and, once panned, off the left).
+
+Working description: panning is per block, not global — the prose
+around the block does not move. The block gains focus deliberately
+(a key or a click while the view is on the block), arrow keys pan
+while it holds focus, and focus leaves as deliberately as it came;
+vertical scrolling remains the pager's throughout.
+
+To refine: which blocks qualify — fenced/indented code only, or
+also box-diagram preformatted paragraphs (which have the same
+overflow and more readers)? How focus is entered and left, and
+which keys pan; whether the horizontal offset is remembered per
+block across scrolling and history; the overflow indicator's form;
+the interaction with links inside code blocks (implicit links are
+matched there — panning moves their screen cells, so hit-testing
+and the walk must account for the offset).
 
 ## Also noted (from the mdh plan; one line each, undescribed)
 
