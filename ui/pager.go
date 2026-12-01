@@ -910,6 +910,17 @@ func renderWithGlamour(m pagerModel, md string) tea.Cmd {
 	}
 }
 
+// centredIndent returns the left indent that centres a textWidth-wide
+// column in a termWidth-wide terminal: half the surplus, capped at
+// maxIndent and never negative — a terminal no wider than the column
+// gets indent 0.
+func centredIndent(termWidth, textWidth, maxIndent int) int {
+	if termWidth <= textWidth {
+		return 0
+	}
+	return min((termWidth-textWidth)/2, max(0, maxIndent))
+}
+
 // This is where the magic happens.
 func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 	if !m.common.cfg.GlamourEnabled {
@@ -923,15 +934,18 @@ func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 	}
 
 	// glowex: the centred column's margin, and the per-line clip budget.
-	// Lines are hard-clipped so no line exceeds the terminal width: an
-	// over-long line would wrap in the terminal and destroy the layout
-	// (code blocks especially). Code lines are NOT clipped at the column
-	// width — they may run to the terminal's right edge, i.e. the budget
-	// is the viewport width minus the margin (and minus the line-number
-	// gutter when shown).
+	// The margin centres the column: half the terminal's surplus over the
+	// column width, capped at the configured MaxIndent (default 50), so
+	// a very wide terminal does not push the text out to the middle of
+	// nowhere. Lines are hard-clipped so no line exceeds the terminal
+	// width: an over-long line would wrap in the terminal and destroy
+	// the layout (code blocks especially). Code lines are NOT clipped at
+	// the column width — they may run to the terminal's right edge, i.e.
+	// the budget is the viewport width minus the margin (and minus the
+	// line-number gutter when shown).
 	margin := 0
-	if vw := m.viewport.Width(); !isCode && vw > width {
-		margin = (vw - width) / 2
+	if !isCode {
+		margin = centredIndent(m.viewport.Width(), width, int(m.common.cfg.MaxIndent)) //nolint:gosec
 	}
 	clip := func(s string) string { return s }
 	if vw := m.viewport.Width(); vw > 0 {

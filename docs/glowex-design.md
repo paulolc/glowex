@@ -262,10 +262,12 @@ Mouse support is on by default in the TUI (the `mouse` config key, or
   replaces glow's "terminal width capped at 120" resolution (R2Q6).
   `glow.yml`, `--width`, and `GLOW_WIDTH` keep working with the same key.
 - If the terminal is wider than the column, every rendered line is prefixed
-  with a left margin of `(terminalWidth − columnWidth) / 2` spaces, prose
-  having been wrapped by glamour at the column width. The status bar spans
-  the full terminal width (it is chrome, not text). *(Status-bar width:
-  Ada's default, flagged for review.)*
+  with a left margin of `(terminalWidth − columnWidth) / 2` spaces, capped
+  at the configured `max-indent` (**default 50**; `--max-indent` / the
+  `max-indent` key in `glow.yml`), prose having been wrapped by glamour at
+  the column width. The status bar spans the full terminal width (it is
+  chrome, not text). *(Status-bar width: Ada's default, flagged for
+  review.)*
 - If the terminal is narrower than the column, there is no margin and prose
   wraps at the terminal width, as today.
 - **Code blocks:** never wrapped, never clipped at the column. A code

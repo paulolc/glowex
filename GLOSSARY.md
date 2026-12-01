@@ -43,4 +43,5 @@ in `docs/glowex-design.md`.
   (and anchor positions) within one session.
 - **Column** — the centred text column in the pager: the configured width
   (default 80) within which prose is wrapped, centred when the terminal is
-  wider.
+  wider — the left indent is capped at the configured `max-indent`
+  (default 50).
