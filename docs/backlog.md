@@ -7,6 +7,52 @@ starts. Status values: `proposed` (described, awaiting refinement),
 `noted` (one line, not yet described), `designed`, `in progress`,
 `done`.
 
+## Open items for discussion
+
+Every open question from the items below, collected for later
+discussion with Paulo. Nothing here is decided; each entry points
+at the backlog item it belongs to.
+
+- **B1 (table of contents):** overlay, side pane, or separate
+  screen? Heading numbers shown? Behaviour with duplicate heading
+  texts? Is a `glowex toc <file>` CLI form also wanted?
+- **B2 (collapsible sections):** which keys fold/unfold, and does a
+  mouse click on a heading toggle it? Default state on open (all
+  unfolded)? Is fold state remembered per document and carried in
+  history entries? Does an anchor jump into a folded section
+  auto-unfold it?
+- **B3 (online Markdown):** caching — none, in-memory per session,
+  or on disk? Redirect policy? Are private/authenticated URLs in
+  scope? Does the CLI print path also gain URL input?
+- **B4 (indented sections):** the meaning itself — body indentation
+  by heading depth, or indentation only in the table of contents?
+  If body: per-level step (fixed, configurable, capped)? Headings
+  indented too, or only bodies? Interaction with column width and
+  `max-indent`?
+- **B5 (out-of-place links):** syntax set — mdh catalog forms,
+  reference definitions, or both? Scope — occurrences before the
+  definition only (mdh rule) or anywhere? How do definition lines
+  render (`→ Label`, dimmed, hidden)? Duplicate labels? Is a
+  missing destination styled as broken?
+- **B6 (anchor history):** the item as a whole is an open item
+  requiring discussion before design. Within it: should an anchor
+  stop select the first link at/after the destination heading?
+  Do repeated follows of the same anchor create repeated stops?
+  Is a jump to the heading already in view a stop at all?
+- **B7 (form widgets), family-wide:** source syntax — native
+  Markdown where it exists, HTML forms, a glowex convention, or a
+  mix? State — presentational only, in-memory, persisted per
+  document, or written back into the file? Does a submission
+  concept exist, and if so what is its target? Do widgets join the
+  link walk or get their own navigation cycle?
+- **B7.1 (checkboxes):** does toggling ever write back to the file?
+- **B7.2 (option circles):** the grouping rule, given Markdown has
+  no radio construct.
+- **B7.3 (text inputs):** single-line or multi-line? A masked
+  (password) variant? Length limits?
+- **B7.4 (buttons):** what actions exist — link, anchor jump,
+  widget toggle, submission?
+
 ## B1 — Table of contents
 
 Status: proposed.
