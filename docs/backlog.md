@@ -119,7 +119,8 @@ missing destination is styled as broken.
 
 ## B6 — History (previous/next) covers intra-page anchor jumps
 
-Status: proposed.
+Status: open item — requires further discussion (Paulo, Dec 1, 2026)
+before any design or implementation.
 
 Extend link navigation history so that anchor navigation is a
 first-class part of the previous/next (shift+← / shift+→) sequence,
