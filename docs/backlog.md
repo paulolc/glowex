@@ -117,6 +117,40 @@ definition lines themselves render (as `→ Label`, dimmed, or
 hidden); duplicate labels (first wins? diagnostic?); whether a
 missing destination is styled as broken.
 
+## B6 — History (previous/next) covers intra-page anchor jumps
+
+Status: proposed.
+
+Extend link navigation history so that anchor navigation is a
+first-class part of the previous/next (shift+← / shift+→) sequence,
+uniformly. Today the coverage is partial: following a pure
+in-document anchor link (`#heading`) does push a history stop and
+back/forward restores the scroll position (there is a test for the
+push), but the anchor case is not treated uniformly:
+
+- A cross-file anchor follow (`other.md#section`) is folded into
+  the target file's single history entry — the entry is created at
+  offset 0 and the anchor applied afterwards — instead of being a
+  distinct stop with its own position.
+- Anchor stops store no selection (`sel` is -1), so arriving at an
+  anchor stop via previous/next selects nothing, even when a link
+  sits at the destination.
+- The design's history cap of 100 entries is not enforced anywhere;
+  anchor stops multiply entries, so the cap starts to matter.
+
+Working description of the finished behaviour: every anchor jump —
+in-document or cross-file — is its own history stop storing path,
+scroll offset, and selection, exactly like a file navigation;
+previous/next steps through file and anchor stops in the order they
+happened, restoring position (and selection, where one is stored)
+at each; the 100-entry cap applies to the combined sequence.
+
+To refine: whether an anchor stop should select the first link at
+or after the destination heading on arrival; whether repeated
+follows of the same anchor create repeated stops or collapse;
+whether following an anchor to the heading already in view is a
+stop at all.
+
 ## Also noted (from the mdh plan; one line each, undescribed)
 
 - Link-catalog diagnostics and a `check` command (mdh MDH001–007).
