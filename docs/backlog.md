@@ -152,6 +152,76 @@ follows of the same anchor create repeated stops or collapse;
 whether following an anchor to the heading already in view is a
 stop at all.
 
+## B7 — Form widgets
+
+Status: proposed. A family of features, one subfeature per widget
+type (B7.1–B7.5 below), each independently refinable and
+implementable.
+
+Markdown documents can contain form-like elements; today glowex
+renders them as inert text (a task list's `[ ]` / `[x]` prints
+literally). This feature family makes them live widgets in the
+pager: rendered distinctly, reachable by the link walk or their own
+navigation, and operable by keyboard and mouse. What a widget does
+with its value — state, persistence, any notion of submission — is
+the central open question for the whole family (see below); the
+subfeatures differ only in the control itself.
+
+### B7.1 — Checkmark boxes (checkboxes)
+
+A box that toggles between checked and unchecked when activated
+(click, or Enter/Space while selected). The natural source syntax
+is the task-list item (`- [ ]` / `- [x]`) that documents already
+contain. Open: does toggling change only the pager's in-memory
+state, offer to write the change back to the file, or neither
+(read-only rendering of the box as a widget)?
+
+### B7.2 — Option circles (radio buttons)
+
+A group of mutually exclusive options: activating one selects it
+and clears the others in its group. Needs a grouping rule (adjacent
+list items? a named group in the syntax?) and a source syntax —
+Markdown has no native radio construct, so this likely requires a
+glowex convention or an HTML form source.
+
+### B7.3 — Text input boxes
+
+A single-line (or multi-line?) field the reader can type into,
+with a visible cursor and editing keys while it holds focus.
+Focus enters and leaves the pager key flow deliberately (typing
+must not trigger pager commands). Open: initial content from the
+document, maximum length, masked/password variant.
+
+### B7.4 — Buttons
+
+A labelled, activatable element. The rendering and activation are
+easy; the semantics are the feature: a button with no defined
+action is decoration. Candidate actions to refine: follow a link
+(a button-shaped link), jump to an anchor, toggle a widget group,
+or a future submission concept.
+
+### B7.5 — Dropdowns (selects)
+
+A collapsed field showing the current choice; activation opens a
+list of options (overlay, like the proposed TOC in B1), arrow keys
+move, Enter chooses, Esc cancels. Single-choice at first;
+multi-choice is a separate question.
+
+### Family-wide questions to refine
+
+- Source syntax: native Markdown where it exists (task lists),
+  HTML forms (`<input>`, `<select>`, `<button>` — currently HTML is
+  stripped to text), or a glowex-specific convention, or a mix.
+- State: purely presentational, in-memory for the session,
+  persisted per document, or written back into the file.
+- Submission: is there one? A form with inputs and a button implies
+  an action on submit; Markdown has no target concept, so this
+  needs inventing (write values to a file? hand to an external
+  command? nothing — widgets as a reading/note-taking aid only).
+- Navigation: widgets join the existing link walk as stops, or get
+  a separate Tab-style cycle; how the status bar describes a widget
+  stop; mouse hit-testing reuses the link fragment machinery.
+
 ## Also noted (from the mdh plan; one line each, undescribed)
 
 - Link-catalog diagnostics and a `check` command (mdh MDH001–007).
