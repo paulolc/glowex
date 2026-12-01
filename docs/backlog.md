@@ -52,6 +52,11 @@ at the backlog item it belongs to.
   (password) variant? Length limits?
 - **B7.4 (buttons):** what actions exist — link, anchor jump,
   widget toggle, submission?
+- **B8 (sidenotes):** which margin — right, left, or split? The
+  minimum terminal width for sidenotes, and the fallback below it
+  (endnotes)? How long may a note be, and how do colliding notes
+  stack? Do markers join the link walk, and what does following one
+  do? How do sidenotes share the margin with `max-indent`?
 
 ## B1 — Table of contents
 
@@ -267,6 +272,36 @@ multi-choice is a separate question.
 - Navigation: widgets join the existing link walk as stops, or get
   a separate Tab-style cycle; how the status bar describes a widget
   stop; mouse hit-testing reuses the link fragment machinery.
+
+## B8 — Sidenotes
+
+Status: proposed.
+
+Notes rendered in the margin beside the page column instead of
+inline or collected at the end — the Tufte pattern: the marker
+sits in the text, the note sits next to the passage it annotates.
+Working description: on a terminal wide enough to have margins
+beside the centred column, a note's text renders in the margin
+area, vertically aligned with (or as close as possible to) the
+line carrying its marker; the marker itself is a small number or
+symbol in the prose. On a terminal too narrow for a usable margin,
+the fallback is endnotes — the notes collected at the end of the
+document, with markers that jump to them like anchor links.
+
+The natural source is the footnote syntax documents already use
+(`[^1]` in text, `[^1]: text` as the definition), which glowex
+currently does not process at all: references print literally and
+definitions print as plain paragraphs. B8 therefore also fixes
+footnotes, by giving them somewhere real to go.
+
+To refine: margin side (right, left, or split by note parity?);
+minimum terminal width for sidenotes and the exact fallback
+behaviour below it; how much of the margin a note may take and how
+long notes wrap or truncate; collision handling when several
+markers land close together; whether markers join the link walk
+and what following one does (highlight the note? jump in fallback
+mode only?); interaction with `max-indent`, which already competes
+for the same margin space.
 
 ## Also noted (from the mdh plan; one line each, undescribed)
 
