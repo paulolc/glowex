@@ -1,6 +1,8 @@
 # ADR 0001 — Locate link spans by post-processing glamour's output
 
-Status: proposed (with the glowex design, 2026-11-28)
+Status: superseded by
+[ADR 0002](0002-renderer-layer-in-glamour-fork.md) (v1.2.0, 2026-12-06).
+Originally proposed with the glowex design, 2026-11-28.
 
 ## Context
 

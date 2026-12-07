@@ -24,11 +24,11 @@ at the backlog item it belongs to.
 - **B3 (online Markdown):** caching — none, in-memory per session,
   or on disk? Redirect policy? Are private/authenticated URLs in
   scope? Does the CLI print path also gain URL input?
-- **B4 (indented sections):** the meaning itself — body indentation
-  by heading depth, or indentation only in the table of contents?
-  If body: per-level step (fixed, configurable, capped)? Headings
-  indented too, or only bodies? Interaction with column width and
-  `max-indent`?
+- **B4 (indented sections):** implemented in v1.2.0 through the checked-in
+  glamour fork (design V3, ADR 0002). Per-level step 2, cap 8, headings
+  at their own level, content before the first heading at 0, width
+  consumed by the indent. The open questions below are settled by the
+  implementation and recorded in the design's assumptions register.
 - **B5 (out-of-place links):** syntax set — mdh catalog forms,
   reference definitions, or both? Scope — occurrences before the
   definition only (mdh rule) or anywhere? How do definition lines
@@ -125,24 +125,23 @@ whether the CLI print path also gains URL input.
 
 ## B4 — Indented sections
 
-Status: proposed — the meaning itself is the first thing to refine.
+Status: done (v1.2.0) — implemented at the renderer layer through the
+checked-in glamour fork. See design V3 and ADR 0002; the per-line
+indent model and the segmented-rendering boundary are in the design's
+assumptions register.
 
-Working interpretation: the rendered page shows the document's
-hierarchy through indentation. The body of a section is indented
-relative to its parent section, in proportion to heading depth, so
-an H3's content sits visibly inside its H2, which sits inside its
-H1. The indentation accumulates inside the centred column and so
-consumes text width at depth; code blocks presumably keep the
-existing rule (left edge shared with their section's prose, running
-to the terminal's right edge).
+Working interpretation, now settled: the rendered page shows the
+document's hierarchy through indentation. The body of a section is
+indented relative to its parent section, in proportion to heading depth,
+so an H3's content sits visibly inside its H2, which sits inside its H1.
+The indentation accumulates inside the centred column and so consumes
+text width at depth; code blocks keep the existing rule (left edge shared
+with their section's prose, running to the terminal's right edge).
+Headings are indented at their own level; the step is 2 spaces per level,
+capped at 8; content before the first heading is level 0.
 
-Alternative interpretation to consider: indentation applies only to
-the table of contents (B1), not to the rendered body.
-
-To refine: which interpretation is meant; the per-level step
-(fixed spaces? configurable? capped at a maximum depth?); whether
-headings themselves are indented or only bodies; the interaction
-with the column width and `max-indent` settings.
+The alternative interpretation — indentation only in the table of
+contents (B1) — was not taken.
 
 ## B5 — "Out-of-place" links
 

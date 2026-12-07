@@ -8,8 +8,9 @@ centred 80-column column.
 Decisions were settled in three grilling rounds with Paulo (2026-11-28).
 Round/Question references (Q1–Q8, R2Q1–R2Q8, D1–D6) point at those
 settlements.
-Terms are defined in `../GLOSSARY.md`. The one architectural choice is
-recorded in `adr/0001-link-spans-by-post-processing.md`.
+Terms are defined in `../GLOSSARY.md`. The architecture is recorded in
+`adr/0002-renderer-layer-in-glamour-fork.md`, which supersedes
+`adr/0001-link-spans-by-post-processing.md`.
 
 ## Objective
 
@@ -50,9 +51,14 @@ features (Q7).
 
 ## Facts from the source (verified 2026-11-28)
 
-- glow has **no link code at all**; links are glamour's. Glamour renders a
-  link as `text` + space + destination as printable characters (except bare
-  `#anchor` destinations, which get no suffix), wrapped in OSC 8 escapes.
+- glow has **no link code at all**; links are glamour's. Upstream glamour
+  renders a link as `text` + space + destination as printable characters
+  (except bare `#anchor` destinations, which get no suffix), wrapped in
+  OSC 8 escapes.
+- Since v1.2.0 glowex consumes the glowex fork of glamour (ADR 0002):
+  the renderer hides link destinations, frames tables, indents sections
+  and reports every rendered link through a link map. The upstream facts
+  below describe the baseline the fork extends.
 - The pager (`ui/pager.go`) is a bubbles viewport over glamour's rendered
   string; it already has a 1-line status bar (document note, scroll %,
   help hint) plus a transient status-message mode.
@@ -150,14 +156,19 @@ On each render, the pager builds the document's link table:
    location.
 2. For each link keep: text (plain), destination **as authored**, and kind
    (file / anchor / external) derived from the destination.
-3. Locate spans in glamour's rendered output per ADR 0001: sequential,
-   ANSI-aware search of the link texts in order, tolerant of the line break
-   and indentation a wrap inserts; a wrapped link yields one span with
-   several fragments (R2Q8). A link whose span is not found is excluded
-   from the table (silently, v1).
-4. Remove the appended ` destination` segment glamour emitted after each
-   located link text (F2's text-side half). Bare `#anchor` links have no
-   suffix to remove.
+3. Locate spans from the renderer's link map (ADR 0002): the fork's
+   `RenderWithLinkMap` returns each link's destination and its fragments
+   — a wrapped link yields several cell-column fragments. No text search
+   is involved, so duplicate texts, transformed case and clipped
+   destinations cannot confuse the table. Anchor-only links (`#slug`)
+   carry no OSC 8 sequence and are therefore absent from the map; their
+   spans are located by text, in source order, with the same
+   whitespace-tolerant match as before.
+4. The fork suppresses appended destinations while rendering
+   (`WithLinkDestinationPolicy(LinkDestinationsHidden)`), so there is no
+   text-side suffix to strip. Implicit links are supplied to the renderer
+   as extra links (`WithExtraLinks`) and appear in the same map as
+   explicit links.
 
 The link table is rebuilt on every re-render (resize, reload), and the
 selection is preserved by link index when the table is identical.
@@ -239,6 +250,11 @@ Mouse support is on by default in the TUI (the `mouse` config key, or
 ## F2 — Destination in the status bar
 
 - The text-side half is F1 step 4: no URL appears in the rendered document.
+  The fork's hidden-destination policy suppresses the destination after
+  inline link text, the numbered reference lists after tables (and their
+  `[N]` markers), and link/image destinations inside table cells; an
+  autolink keeps its URL because the URL is its link text, and an image
+  without alt text keeps its URL because that is all the reader would see.
   Links keep glamour's link styling (and its OSC 8 wrapping), and at rest
   every link additionally carries an **underline**, so a link is
   identifiable without being selected (Paulo, 2026-11-28). The underline
@@ -276,19 +292,116 @@ Mouse support is on by default in the TUI (the `mouse` config key, or
   the terminal's right edge (Q6). No horizontal scrolling in v1.
   The shipped glowex glamour style sets code-block indent to match the
   text's left edge, so code and prose share one left edge.
-  *Implementation note (Nov 28, 2026):* glamour v2 in fact applies its
-  word wrap to code blocks too — the original "glamour does not wrap
-  code" assumption was wrong, and wrapped code lines also overflowed
-  the terminal and garbled the pager's frame. glowex therefore renders
-  in segments: prose at the column width, fenced code blocks with
-  wrapping disabled (natural width), and hard-clips every emitted line
-  at the terminal width minus the margin, so no line ever exceeds the
-  terminal. A link whose text lies beyond the clip cannot be located
-  and is skipped, per the F1 rule. Two consequences in the link
-  pipeline: implicit span search is bounded by the explicit spans
-  around it (a clipped-away occurrence must not consume a later
-  explicit link's text), and suffix stripping accepts glamour's
-  URL-escaped, root-prefixed rendering of destinations with spaces.
+  *Implementation note (Nov 28, 2026; updated for v1.2.0):* glamour v2 in
+  fact applies its word wrap to code blocks too — the original "glamour
+  does not wrap code" assumption was wrong, and wrapped code lines also
+  overflowed the terminal and garbled the pager's frame. glowex therefore
+  renders in segments: prose at the column width, fenced code blocks with
+  wrapping disabled (natural width), and hard-clips every emitted line at
+  the terminal width minus the margin, so no line ever exceeds the
+  terminal. The fork's section indentation is per render, so a segment
+  that starts at a top-level heading lets the fork indent it natively;
+  continuation segments (preamble, prose after a code block) are rendered
+  at the section's reduced wrap width and indented by the pager, and code
+  segments are rendered unwrapped and prefixed with their section's
+  indent. A link whose text is clipped away is dropped from the walk
+  table, per the F1 rule; link provenance itself comes from the link map,
+  so clipping cannot make one link consume another's text.
+
+## v1.2.0 rendering round
+
+The round implements the version bump and five rendering behaviours (no
+visible link addresses, indented header sections, heavy-box table frames,
+lists with a small inside indent, H1 in ALL CAPS), plus the documentation
+that records them. Everything behavioural is in the TUI pager only; the
+CLI print path keeps upstream glow behaviour. The requirements were
+final; every open choice is recorded in the assumptions register at the
+end of this document.
+
+### Dependency: the glowex glamour fork
+
+The rendering behaviours and the reliable link table live in glamour, so
+v1.2.0 reverses ADR 0001 and consumes a fork (ADR 0002): the `glowex`
+branch of `github.com/paulolc/glamour`, module path unchanged
+(`charm.land/glamour/v2`). The fork is a strict superset of upstream
+v2.1.0 — every addition is an opt-in renderer option whose zero value
+preserves upstream rendering.
+
+The fork is checked into `third_party/glamour/` and consumed with a
+relative directory replace:
+
+```
+replace charm.land/glamour/v2 => ./third_party/glamour
+```
+
+so a fresh clone builds with the documented toolchain and `go build ./...`
+alone — no external checkout, no submodule initialisation, no network
+fetch of the fork. The fork's full contract is
+`third_party/glamour/docs/glowex-fork.md`.
+
+### V1 — Version
+
+The release is glowex 1.2.0 (semantic versioning). The source default of
+the `Version` variable in `main.go` is `1.2.0`, so a build from source
+reports `glowex version 1.2.0`; release tooling may still override the
+value via ldflags. No git tag is created before acceptance.
+
+### V2 — No visible link addresses
+
+The pager configures the renderer with
+`WithLinkDestinationPolicy(LinkDestinationsHidden)`. The policy suppresses
+the destination after inline and reference link text, the numbered
+reference lists printed after tables together with their `[N]` markers,
+and link and image destinations inside table cells. Autolinks keep their
+URL — for an autolink the URL is the link text and appears exactly once —
+and an image without alt text keeps its URL, because otherwise the image
+would be invisible.
+
+Link provenance comes from the two-way link interface: the pager supplies
+implicit links with `WithExtraLinks` (and `WithLinksInCodeBlocks`) and
+reads every rendered link's destination and fragments from
+`RenderWithLinkMap`. No rendered text is searched for explicit,
+autolink or implicit links, and no appended-destination suffix is stripped.
+
+### V3 — Indented header sections (backlog B4)
+
+A section's content is indented inside the centred column by
+(heading level − 1) × 2 spaces: H1 sections at 0, H2 at 2, H3 at 4, capped
+at 8. The heading line itself is indented at its own level. Content
+before the first heading is level 0. The indent consumes column width:
+the fork wraps the section at the reduced width, and the pager renders a
+continuation segment at the same reduced width before prefixing it. Code
+blocks shift with their section and still start at its left edge and run
+to the terminal's right edge. The renderer is configured with
+`WithSectionIndentation(0)`, whose zero step selects the default 2.
+
+### V4/V5 — Heavy-box table frames
+
+Tables render as a complete box grid (`WithTableFrame(TableFrameHeavyBox)`):
+a heavy outer border and heavy header separator, light column separators
+and light separators between rows, with the normative junction glyphs
+(`┏ ┳ ┓ ┣ ╇ ┫ ┗ ┷ ┛`, heavy `━ ┃`; `┠ ┼ ┨`, light `─ │`). Column widths,
+padding and alignment are computed by the same lipgloss resizer over the
+same cell content as upstream; the frame takes its two outer-border
+columns out of the table's width budget, so a framed table fits its block
+without being re-wrapped. A table wider than the available width keeps
+the existing terminal-edge clipping.
+
+### V6 — Lists with a small inside indent
+
+The renderer is configured with `WithListBaseIndent(2)`: top-level lists
+sit 2 spaces inside their section's text edge, on top of the section
+indent, and nested lists keep upstream's per-level nesting indent.
+Wrapped continuation lines keep glamour's existing alignment.
+
+### V7 — H1 in ALL CAPS
+
+The renderer is configured with `WithH1Uppercase()`, the fork's rendering
+option for the same `upper` transform a style sheet can set. It covers
+everything textual in the H1 line, including emphasis, inline code and
+link texts. Slugs are still computed from the source and lowercased, so
+anchors are unchanged; links inside an H1 are walked and displayed in
+their rendered uppercase form.
 
 ## Commands
 
@@ -299,23 +412,36 @@ Run:    go run . <directory-or-file>
 Lint:   go vet ./...   (plus the repo's existing Taskfile checks where runnable)
 ```
 
-Go 1.26.7 toolchain (go.mod). Development in Ada's clone; test binary built
-on lifthrasir into Paulo's checkout at `~/dev/glowex/glowex` (R2Q1).
+Go 1.26.7 toolchain (go.mod). The glamour fork is checked in, so the
+commands above work on a fresh clone with no extra setup. Development in
+Ada's clone; test binary built on lifthrasir into Paulo's checkout at
+`~/dev/glowex/glowex` (R2Q1).
 
 ## Project structure (changes against upstream glow)
 
 ```
 ui/
-  links.go        NEW: extraction, span location, suffix stripping
+  links.go        NEW: link table from the renderer's link map, segmented
+                  rendering, fragment styling (v1.2.0: section-aware
+                  segments, no text search or suffix stripping)
   implicit.go     NEW: section paths, link-root scan, implicit matching (F0)
-  links_test.go   NEW: fixtures for extraction/spans
+                  v1.2.0: rendered-text forms (H1 caps), section indents
+  links_test.go   NEW: fixtures for the map adapter and fragment styling
   implicit_test.go NEW: fixtures for section paths, path compression, matching
   walk_test.go    NEW: page-local walk state machine tests
+  render20_test.go NEW (v1.2.0): fixtures for the v1.2.0 behaviours
   pager.go        selection state, arrow-key handling, follow, history hooks,
-                  status-bar destination, margin prefixing
+                  status-bar destination, margin prefixing; v1.2.0 renderer
+                  configuration and link-map pipeline
   ui.go           history stack lives on the top-level model (document chain)
+utils/
+  textsize.go     v1.2.0: TextSizingLineShift keeps link lines aligned when
+                  scaled headings add terminal rows
+third_party/
+  glamour/        v1.2.0: checked-in glowex fork of glamour (ADR 0002)
 GLOSSARY.md       NEW (this project's language)
 docs/             NEW: this design + adr/
+main.go           v1.2.0: Version source default "1.2.0"
 ```
 
 Everything else is upstream glow, untouched (Q7).
@@ -341,6 +467,14 @@ Everything else is upstream glow, untouched (Q7).
   no-link documents.
 - **Unit — history:** push/back/forward/truncate/cap, restore of scroll
   and selection.
+- **Unit — v1.2.0 rendering:** no visible destinations (inline, reference,
+  spaced and autolink forms); section indents per level, cap, setext
+  headings, wrap width consumed by the indent; list inside indent and
+  wrap; H1 caps with slugs from source and walkable links inside H1s;
+  heavy-box frames line by line, wrapped rows, junction alignment and
+  clipping preserved for wide tables; link-map provenance (a link that
+  exists only in the map becomes walkable) and link line numbers across
+  segment boundaries and text-sized headings.
 - **Manual/PTY:** build, run against an interlinked corpus (the mdh
   `bible-books.md` set serves: many file links plus a wide box diagram for
   F3's code/verbatim behaviour), walk it end to end, follow, go back,
@@ -350,10 +484,12 @@ Everything else is upstream glow, untouched (Q7).
 
 - **Always:** build and test before every commit; keep the diff against
   upstream glow reviewable (features isolated in `links.go` plus surgical
-  pager changes); update this design before changing settled behaviour.
-- **Ask first:** any new dependency beyond goldmark (already a transitive
-  dependency of glamour); vendoring glamour (reverses ADR 0001); changing
-  a behaviour settled in the grilling rounds.
+  pager changes); update this design before changing settled behaviour;
+  keep the checked-in glamour fork in step with its documented source
+  (ADR 0002).
+- **Ask first:** any new dependency beyond goldmark and the checked-in
+  glamour fork; rebasing the fork on a new upstream glamour release;
+  changing a behaviour settled in the grilling rounds.
 - **Never:** remove or disable an upstream glow feature; fetch remote
   content when following a link; wrap a code line.
 
@@ -388,3 +524,128 @@ Everything else is upstream glow, untouched (Q7).
 None blocking. Three Ada defaults are flagged inline for Paulo's review:
 selection clearing when a link scrolls off-page (F1), left-truncation of
 long destinations (F2), full-width status bar under a centred column (F3).
+
+## Assumptions register (v1.2.0 rendering round)
+
+Every choice the requirements left open, as implemented. Each entry names
+the requirement it settles. "Deviation" marks a reading that differs from
+the superseded post-processing delegation, recorded rather than silently
+chosen.
+
+1. **Fork consumption (Task 1, ADR 0002).** The fork is consumed as a
+   checked-in copy under `third_party/glamour/` with a relative directory
+   replace, not as a module version from a proxy, an absolute replace, or
+   a git submodule. Rationale: a fresh clone builds with `go build ./...`
+   and no external checkout or submodule step, the build is deterministic
+   and offline after ordinary module downloads, and the module path stays
+   `charm.land/glamour/v2`. The copy is the `glowex` branch at `5edb017`
+   (fork documentation says its first release is v2.2.0); the require
+   line names `v2.1.0`, the upstream baseline the fork is a superset of,
+   because a directory replace ignores the require version. Updating the
+   fork is a deliberate copy-and-review step, recorded in Boundaries; no
+   git tag is created for glowex.
+2. **Renderer configuration (Task 2).** The pager renderer sets
+   `WithLinkDestinationPolicy(LinkDestinationsHidden)`,
+   `WithTableFrame(TableFrameHeavyBox)`,
+   `WithSectionIndentation(0)` (default step 2, cap 8),
+   `WithListBaseIndent(2)` and `WithH1Uppercase()`, plus
+   `WithLinksInCodeBlocks()` and the segment's extra links. The CLI print
+   path is untouched: it keeps upstream glamour styling and visible
+   destinations, as the brief scopes the behaviour to the pager.
+3. **Hidden destinations include images and table endnotes (V2).**
+   The fork's policy also hides image URLs (except images with no alt
+   text, whose URL is the only visible content) and removes the numbered
+   reference lists under tables together with their `[N]` markers. The
+   superseded reference kept image URLs and printed `[1]: text` endnotes
+   without destinations. Both are destination-hiding by motivation; the
+   fork's behaviour is the intended glowex combination, so this is a
+   deliberate deviation. Autolinks still show their URL once, because the
+   URL is the link text.
+4. **Link map is the only provenance for non-anchor links (Task 3).**
+   Explicit, autolink, image and implicit links come from
+   `RenderWithLinkMap`; the pager does not search rendered text for them
+   and does not strip appended destinations. Anchor-only links (`#slug`)
+   are rendered without an OSC 8 sequence and are absent from the fork's
+   map, so those are still located by a whitespace-tolerant text search
+   in source order. This is the one remaining text search; it is limited
+   to anchor-only links, whose rendered text is not transformed except
+   for H1 uppercase (handled in source analysis).
+5. **Implicit links use the existing filesystem-derived set (Task 3).**
+   `scanImplicitLinks` still computes the set exactly as before (word-
+   bounded, case-sensitive, longest candidate first, code blocks
+   included, heading lines and explicit link text excluded). The set is
+   supplied per segment to `WithExtraLinks`, filtered by source byte
+   range so a name that resolves differently in different sections keeps
+   its destination. Consequences of using the fork's matcher, recorded as
+   deviations: the renderer matches an extra link's text as an exact
+   substring anywhere in a text node, so it can also match inside a
+   longer word (`Jeremiahs`) or an occurrence the source scan rejected;
+   and an extra link supplied for a prose occurrence in a segment can
+   also match the same string in a heading inside that segment, because
+   the fork does not know the scan excluded heading lines. Inline code
+   spans and text inside existing explicit links are never re-matched, as
+   the fork guarantees. No current fixture exposes the difference; if it
+   matters, the renderer's link map must be filtered (which would leave
+   the fork's styling in place) or the scan extended, not patched in the
+   pager's text.
+6. **Segmented rendering is retained (F3, Task 3).** Split points are
+   fenced code blocks and top-level section-indent transitions. A segment
+   that starts at a top-level heading is rendered at the full column width
+   with the fork's native section indentation. A continuation segment
+   (preamble, prose after a code block) is rendered at the reduced width
+   and prefixed with its section indent by the pager. A code segment is
+   rendered with word wrap disabled and prefixed with its section indent,
+   so code keeps its natural width and is clipped only at the terminal
+   edge. A document with one prose segment is rendered in one pass, as
+   upstream. Joining segments normalises inter-block spacing to one blank
+   line, so `--preserve-new-lines` keeps source newlines within a segment
+   but not across a segment boundary. Continuation wrap width is clamped
+   to at least 1.
+7. **Section indentation source model (V3).** Only top-level headings
+   (direct children of the document) open sections; setext headings
+   count; content before the first heading is level 0; the cap is 8. The
+   pager's per-line indent table drives segment boundaries and manual
+   indentation. The fork tracks the most recent heading during a render,
+   so in principle a heading nested inside a blockquote or list could
+   change the section level seen by later top-level blocks of that same
+   segment; the source model deliberately does not let such a heading
+   re-indent the document. No fixture exercises the difference; splitting
+   at nested headings would remove it if it matters.
+8. **Table frame widths (V4/V5).** The fork takes the two outer-border
+   columns out of the table's width budget, so a framed table occupies
+   the same total width as the unframed table and its column widths can
+   be up to 2 columns narrower than the superseded frame, which kept
+   glamour's widths and added borders around them. The normative heavy
+   outer border, heavy header separator, light inner lines and junction
+   glyphs are unchanged; width differences are a deliberate consequence
+   of computing the frame in the renderer. Table reference endnotes are
+   absent (entry 3). Wide tables keep terminal-edge clipping.
+9. **H1 caps are a renderer option (V7).** `WithH1Uppercase()` forces the
+   same `upper` transform a style can set, covering emphasis, inline code
+   and link texts. Slugs still come from the source and are unchanged;
+   heading anchors are located by their rendered uppercase form, and
+   links inside an H1 are walked by their uppercase text. The CLI path
+   does not enable the option.
+10. **Text sizing and link lines.** `ApplyTextSizing` enlarges headings by
+    inserting terminal rows. `TextSizingLineShift` maps the pre-sizing
+    line numbers (from the link map) to post-sizing line numbers, so
+    links below a scaled heading still point at their text. The mapping
+    assumes a link does not start inside a wrapped heading's scaled rows;
+    links inside headings themselves are mapped by their line's first
+    row.
+11. **Version template (V1).** The source default is `"1.2.0"`. The
+    version template also reports `glowex version …` rather than cobra's
+    default command name (`glow`), because the stated outcome is a
+    glowex version report; the command name and usage text are
+    unchanged, and the existing `unknown (built from source)` fallback
+    remains for an explicitly emptied override. No git tag.
+12. **Ported tests.** Tests asserting behaviour rather than the
+    superseded mechanism were ported: destinations, section indents,
+    setext/sibling headings, list indent and wrapping, H1 caps and H1
+    links, heavy-box frames, wrapped rows and clipping. Tests of suffix
+    stripping, post-processed frame redrawing, and style-resolution
+    plumbing were dropped with that mechanism; new fixtures cover
+    link-map provenance and link line numbers across segment boundaries
+    and text-sized headings. Table-frame expectations use the fork's
+    column widths (entry 8), and the no-destinations fixture expects no
+    table endnote (entry 3).
