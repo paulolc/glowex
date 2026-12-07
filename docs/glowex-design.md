@@ -451,10 +451,12 @@ Everything else is upstream glow, untouched (Q7).
 ## Testing strategy
 
 - **Unit — extraction/spans:** fixtures covering inline, reference and
-  autolink links; an anchor link (no suffix); duplicate texts with
-  different destinations (order rule); a link text that wraps; a fenced
-  code block and a code span containing `[x](y)` (not links); an image
-  (not a link); a link whose destination glamour would not append.
+  autolink links located through the renderer's link map; an anchor-only
+  link (located by text because the map omits it); duplicate texts with
+  different destinations; a link text that wraps (several map fragments);
+  a fenced code block and a code span containing `[x](y)` (not links); an
+  image (hyperlinked by the renderer but not walked); a link inside a
+  rendered segment that needs line-number shifting.
 - **Unit — implicit links:** fixtures over a synthetic directory tree:
   section-path construction (nested headings, preamble, skipped levels
   compressed away); candidate sets per section; matching
