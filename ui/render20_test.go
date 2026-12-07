@@ -545,3 +545,20 @@ func TestLinkAfterCodeSegmentLocates(t *testing.T) {
 		t.Errorf("fragment text = %q, want link", got)
 	}
 }
+
+func TestImagesAreNotWalkableLinks(t *testing.T) {
+	// The renderer hyperlinks images and reports them in its link map, but
+	// images are not links: only the real link may join the walk.
+	src := "An ![diagram](pic.png) image and [a link](one.md).\n"
+	out := renderPlain(t, src)
+	if len(out.links) != 1 || out.links[0].dest != "one.md" {
+		t.Fatalf("links = %+v, want only one.md", out.links)
+	}
+	plain := plainish(out.content)
+	if !strings.Contains(plain, "diagram") {
+		t.Errorf("image alt text missing: %q", plain)
+	}
+	if strings.Contains(plain, "pic.png") {
+		t.Errorf("image destination visible: %q", plain)
+	}
+}

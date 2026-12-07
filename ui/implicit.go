@@ -33,6 +33,14 @@ type srcLink struct {
 	implicit bool
 }
 
+// srcImage is an image found in the markdown source. Images are not
+// links (GLOSSARY), but the renderer hyperlinks them and therefore reports
+// them in its link map; the pager uses this list to drop those entries.
+type srcImage struct {
+	text string // rendered image text: the alt text, or the URL when there is none
+	dest string // destination as authored
+}
+
 // headingInfo is a heading found in the markdown source.
 type headingInfo struct {
 	text  string
@@ -48,6 +56,7 @@ type headingInfo struct {
 // the markdown source.
 type sourceAnalysis struct {
 	explicit []srcLink     // authored links (inline, reference, autolink)
+	images   []srcImage    // in document order; not links, used to filter the link map
 	headings []headingInfo // in document order
 
 	lines      []string // source split into lines (no trailing \n)
@@ -330,6 +339,16 @@ func analyzeSource(source string) *sourceAnalysis {
 			if start, end, ok := nodeRange(t); ok {
 				a.excluded = append(a.excluded, [2]int{start, end})
 			}
+			text := nodeText(src, t)
+			if text == "" {
+				text = string(t.Destination)
+			} else if inHeading == 1 {
+				text = cases.Upper(language.English).String(text)
+			}
+			a.images = append(a.images, srcImage{
+				text: text,
+				dest: string(t.Destination),
+			})
 		case *ast.FencedCodeBlock, *ast.CodeBlock:
 			if segs := t.Lines(); segs != nil {
 				for i := 0; i < segs.Len(); i++ {

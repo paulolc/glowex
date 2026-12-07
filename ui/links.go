@@ -467,6 +467,17 @@ func buildLinkBuild(content string, links []glamour.Link, a *sourceAnalysis, mar
 	}
 	out := linkBuild{content: content, anchors: map[string]int{}}
 
+	// Images are hyperlinked by the renderer and therefore appear in its
+	// link map, but glowex does not walk them (GLOSSARY: images are not
+	// links). Count the source images so their map entries can be
+	// dropped without dropping a real link to the same destination.
+	imageCounts := map[string]int{}
+	if a != nil {
+		for _, img := range a.images {
+			imageCounts[img.dest+"\x00"+img.text]++
+		}
+	}
+
 	// Map links: the fork already knows the destination and cell spans.
 	for _, l := range links {
 		var frags []spanFrag
@@ -498,6 +509,10 @@ func buildLinkBuild(content string, links []glamour.Link, a *sourceAnalysis, mar
 		text := ""
 		if first := frags[0]; first.line >= 0 && first.line < len(plainLines) {
 			text = cellSlice(plainLines[first.line], first.cstart, first.cend)
+		}
+		if key := l.Destination + "\x00" + text; imageCounts[key] > 0 {
+			imageCounts[key]--
+			continue
 		}
 		out.links = append(out.links, docLink{
 			text:  text,
