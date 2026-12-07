@@ -169,17 +169,47 @@ func (e *TableElement) Finish(_ io.Writer, ctx RenderContext) error {
 	}
 
 	ow := ctx.blockStack.Current().Block
-	if _, err := ow.WriteString(out); err != nil {
+	outw := io.Writer(ow)
+	var iw *IndentWriter
+	if e.SectionIndent > 0 {
+		// The lipgloss table (and the frame around it) is written
+		// straight into the enclosing block, so the section indent
+		// that Render applied to the table's prefix would never reach
+		// its rows. Indent the whole table here: the framed table's
+		// left border must line up with the surrounding paragraph
+		// text, not stick out of the section's body column.
+		iw = NewIndentWriter(ow, e.SectionIndent, nil)
+		// Render may already have written a non-empty table prefix on
+		// this line; then the first output line is a continuation, not
+		// a new line to indent.
+		iw.skipIndent = !atLineStart(ow)
+		outw = iw
+	}
+
+	if _, err := io.WriteString(outw, out); err != nil {
 		return fmt.Errorf("glamour: error writing to buffer: %w", err)
 	}
 
-	_, _ = renderText(ow, ctx.blockStack.With(rules.StylePrimitive), rules.Suffix)
-	_, _ = renderText(ow, ctx.blockStack.Current().Style.StylePrimitive, rules.BlockSuffix)
+	_, _ = renderText(outw, ctx.blockStack.With(rules.StylePrimitive), rules.Suffix)
+	_, _ = renderText(outw, ctx.blockStack.Current().Style.StylePrimitive, rules.BlockSuffix)
 
-	e.printTableLinks(ctx)
+	e.printTableLinks(ctx, outw)
+
+	if iw != nil {
+		if err := iw.Close(); err != nil {
+			return fmt.Errorf("glamour: error closing indent writer: %w", err)
+		}
+	}
 
 	ctx.table.lipgloss = nil
 	return nil
+}
+
+// atLineStart reports whether the buffer is empty or ends at a line
+// boundary.
+func atLineStart(b *bytes.Buffer) bool {
+	bs := b.Bytes()
+	return len(bs) == 0 || bs[len(bs)-1] == '\n'
 }
 
 // Finish finishes rendering a TableRowElement.

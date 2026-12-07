@@ -467,8 +467,9 @@ func TestPagerCentredColumn(t *testing.T) {
 		t.Fatal("diagram line not found")
 	}
 	// Code and prose share a left edge: glamour's document margin (2)
-	// applies to both inside the 20-space centring margin, so text
-	// starts at column 22 for a prose line and the diagram line alike.
+	// plus the H1 section's body indent (1) applies to both inside the
+	// 20-space centring margin, so text starts at column 23 for a prose
+	// line and the diagram line alike.
 	textCol := func(i int) int {
 		plain := buildPlainMap(lines[i]).plain
 		return len(plain) - len(strings.TrimLeft(plain, " "))
@@ -482,8 +483,8 @@ func TestPagerCentredColumn(t *testing.T) {
 	if proseLine < 0 {
 		t.Fatal("prose line not found")
 	}
-	if textCol(diagramLine) != 22 || textCol(proseLine) != 22 {
-		t.Errorf("text columns: diagram %d, prose %d, want both 22", textCol(diagramLine), textCol(proseLine))
+	if textCol(diagramLine) != 23 || textCol(proseLine) != 23 {
+		t.Errorf("text columns: diagram %d, prose %d, want both 23", textCol(diagramLine), textCol(proseLine))
 	}
 }
 

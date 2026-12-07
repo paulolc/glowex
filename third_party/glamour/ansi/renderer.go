@@ -122,9 +122,10 @@ type Options struct {
 	// upstream behaviour.
 	TableFrame TableFrame
 
-	// SectionIndentStep indents each section's rendered lines by
-	// (heading level - 1) * step, capped at MaxSectionIndent. Zero or
-	// negative disables the feature.
+	// SectionIndentStep indents a heading at level L by
+	// (L - 1) * step, capped at MaxSectionIndent; section body content is
+	// indented one column more than its heading. Zero or negative
+	// disables the feature.
 	SectionIndentStep int
 
 	// ListBaseIndent is an extra base indent added to top-level lists, on

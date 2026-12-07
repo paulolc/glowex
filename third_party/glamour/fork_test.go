@@ -313,6 +313,50 @@ func TestWithTableFrameWrappedCells(t *testing.T) {
 	}
 }
 
+// TestWithTableFrameAlignsWithParagraph proves the framed table's left border
+// starts in the same column as the paragraph text around it, both at the top
+// level and inside an indented section (where the section indent applies to
+// the table as a whole, border included).
+func TestWithTableFrameAlignsWithParagraph(t *testing.T) {
+	md := "Paragraph above the table.\n\n" +
+		"| Book    | Author |\n| ------- | ------ |\n| Genesis | Moses  |\n\n" +
+		"## Section\n\n" +
+		"Paragraph inside the section.\n\n" +
+		"| Book    | Author |\n| ------- | ------ |\n| Exodus  | Moses  |\n"
+	r, err := NewTermRenderer(
+		WithStandardStyle(styles.NoTTYStyle),
+		WithWordWrap(80),
+		WithTableFrame(ansi.TableFrameHeavyBox),
+		WithSectionIndentation(0),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := r.Render(md)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var paragraphs, borders []int
+	for _, l := range visibleLines(t, b) {
+		trimmed := strings.TrimSpace(l)
+		switch {
+		case strings.HasPrefix(trimmed, "Paragraph"):
+			paragraphs = append(paragraphs, leadingSpaces(l))
+		case strings.HasPrefix(trimmed, "┏"):
+			borders = append(borders, leadingSpaces(l))
+		}
+	}
+	if len(paragraphs) != 2 || len(borders) != 2 {
+		t.Fatalf("expected two paragraphs and two framed tables, got paragraphs %v borders %v:\n%s", paragraphs, borders, b)
+	}
+	for i := range paragraphs {
+		if borders[i] != paragraphs[i] {
+			t.Errorf("table %d: left border at column %d, paragraph text at column %d", i+1, borders[i], paragraphs[i])
+		}
+	}
+}
+
 func TestWithTableFrameDefaultIsUpstream(t *testing.T) {
 	md := "| A | B |\n| - | - |\n| 1 | 2 |\n"
 	plain, err := NewTermRenderer(WithStandardStyle(styles.DarkStyle))
@@ -353,8 +397,9 @@ func TestWithSectionIndentation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The dark style has a document margin of 2; the section indent adds
-	// (level-1)*2 on top of it.
+	// The dark style has a document margin of 2; headings are indented
+	// (level-1)*3 on top of it and body content one column beyond its
+	// heading.
 	lines := visibleLines(t, b)
 	indentOf := func(sub string) int {
 		for _, l := range lines {
@@ -371,15 +416,15 @@ func TestWithSectionIndentation(t *testing.T) {
 		sub   string
 		shift int
 	}{
-		{"Intro text with an", 0}, // content before the first heading
+		{"Intro text with an", 1}, // body of the H1 section
 		// The dark style renders the H1 with a one-space prefix, so its
-		// text starts one column in on top of the section shift 0.
+		// text starts one column in on top of the heading shift 0.
 		{"Fork Title", 1},
-		{"Second Level", 2},     // H2 heading, at its own level
-		{"item one", 2},         // list in the H2 section
-		{"nested item", 4},      // nested list item (list nesting +2)
-		{"Third Level", 4},      // H3 heading
-		{"Final paragraph.", 4}, // paragraph in the H3 section
+		{"Second Level", 3},     // H2 heading
+		{"item one", 4},         // list in the H2 section's body
+		{"nested item", 6},      // nested list item (list nesting +2)
+		{"Third Level", 6},      // H3 heading
+		{"Final paragraph.", 7}, // paragraph in the H3 section's body
 	} {
 		if got := indentOf(tc.sub) - docMargin; got != tc.shift {
 			t.Errorf("%q: expected section shift %d, got %d", tc.sub, tc.shift, got)
@@ -415,8 +460,54 @@ func TestWithSectionIndentationComposesWithWrap(t *testing.T) {
 			t.Errorf("expected all wrapped lines to share the section indentation, got %v", wrapped)
 		}
 	}
-	if wrapped[0] != 4 { // 2 document margin + 2 section indent
-		t.Errorf("expected wrapped lines at 4 columns, got %d", wrapped[0])
+	if wrapped[0] != 6 { // 2 document margin + 4 H2 body indent
+		t.Errorf("expected wrapped lines at 6 columns, got %d", wrapped[0])
+	}
+}
+
+// TestWithSectionIndentationHangingScheme pins the hanging indent: headings
+// at 0/3/6 for levels 1-3 and section body content one column beyond them,
+// 1/4/7. The list base indent adds on top of the body indent.
+func TestWithSectionIndentationHangingScheme(t *testing.T) {
+	md := "# One\n\none body\n\n## Two\n\n- two list item\n\ntwo body\n\n### Three\n\nthree body\n"
+	r, err := NewTermRenderer(
+		WithStandardStyle(styles.NoTTYStyle),
+		WithSectionIndentation(0),
+		WithListBaseIndent(2),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := r.Render(md)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := visibleLines(t, b)
+	indentOf := func(sub string) int {
+		for _, l := range lines {
+			if strings.Contains(l, sub) {
+				return leadingSpaces(l)
+			}
+		}
+		t.Fatalf("line %q not found in output:\n%s", sub, b)
+		return -1
+	}
+	const docMargin = 2 // the no-TTY style still has the document margin
+	for _, tc := range []struct {
+		sub  string
+		want int
+	}{
+		{"# One", docMargin + 0},
+		{"one body", docMargin + 1},
+		{"## Two", docMargin + 3},
+		{"two list item", docMargin + 4 + 2}, // body indent + list base indent
+		{"two body", docMargin + 4},
+		{"### Three", docMargin + 6},
+		{"three body", docMargin + 7},
+	} {
+		if got := indentOf(tc.sub); got != tc.want {
+			t.Errorf("%q: expected indent %d, got %d", tc.sub, tc.want, got)
+		}
 	}
 }
 
@@ -440,10 +531,11 @@ func TestWithSectionIndentationStepAndCap(t *testing.T) {
 			shifts = append(shifts, leadingSpaces(l))
 		}
 	}
-	// The document margin of this style is 2; the section indent adds
-	// (level-1)*3 capped at 8 on top of it.
+	// The document margin of this style is 2; headings add (level-1)*3
+	// capped at 12 on top of it, and body content one column beyond its
+	// heading.
 	const docMargin = 2
-	want := []int{0, 0, 3, 3, 6, 6, 8, 8, 8, 8, 8, 8}
+	want := []int{0, 1, 3, 4, 6, 7, 9, 10, 12, 13, 12, 13}
 	if len(shifts) != len(want) {
 		t.Fatalf("expected %d indented lines, got %d: %v", len(want), len(shifts), shifts)
 	}
@@ -855,7 +947,7 @@ func TestForkOptionsArePerRenderer(t *testing.T) {
 	if indentOf(t, visibleLines(t, second), "para before") != 2 {
 		t.Error("expected content before the first heading at level 0 on a second render")
 	}
-	if indentOf(t, visibleLines(t, first), "para") != 4 {
+	if indentOf(t, visibleLines(t, first), "para") != 6 { // doc margin 2 + H2 body 4
 		t.Error("expected the first render's section content indented")
 	}
 }

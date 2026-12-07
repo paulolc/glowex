@@ -140,18 +140,18 @@ func TestSectionIndents(t *testing.T) {
 		skew   int // extra leading cells from the style (the H1's own prefix)
 	}{
 		{"Preamble text.", 0, 0},
-		{"ONE", 0, 1}, // the dark style prefixes H1 with a space
-		{"text one.", 0, 0},
-		{"Two", 2, 0},       // looked up by text: the H2/H3 prefixes may be
-		{"text two.", 2, 0}, // replaced by text-sizing markers
-		{"Three", 4, 0},
-		{"text three.", 4, 0},
-		{"#### Four", 6, 0},
-		{"text four.", 6, 0},
-		{"##### Five", 8, 0},
-		{"text five.", 8, 0},
-		{"###### Six", 8, 0}, // capped at 8
-		{"text six.", 8, 0},
+		{"ONE", 0, 1},       // the dark style prefixes H1 with a space
+		{"text one.", 1, 0}, // body content sits one column under its heading
+		{"Two", 3, 0},       // looked up by text: the H2/H3 prefixes may be
+		{"text two.", 4, 0}, // replaced by text-sizing markers
+		{"Three", 6, 0},
+		{"text three.", 7, 0},
+		{"#### Four", 9, 0},
+		{"text four.", 10, 0},
+		{"##### Five", 12, 0},
+		{"text five.", 13, 0},
+		{"###### Six", 12, 0}, // heading capped at 12
+		{"text six.", 13, 0},  // body reaches the cap plus one
 	}
 	for _, tc := range tt {
 		i := findLine(lines, tc.text)
@@ -168,8 +168,10 @@ func TestSectionIndents(t *testing.T) {
 func TestSectionIndentConsumesWidth(t *testing.T) {
 	// The same long paragraph wraps narrower the deeper its section:
 	// the configured width does not grow to make room for the indent,
-	// so the text content of the deep section loses exactly the indent.
-	text := strings.Repeat("w ", 40)
+	// so the text content of the deep section loses exactly the step
+	// (3). The repeated unit is 3 cells wide so the loss is exact —
+	// with 2-cell words, word-boundary rounding can swing it by one.
+	text := strings.Repeat("ww ", 27)
 	src := "# Shallow\n\n" + text + "\n\n## Deep\n\n" + text + "\n"
 	lines := plainLines(t, src)
 
@@ -180,10 +182,10 @@ func TestSectionIndentConsumesWidth(t *testing.T) {
 	}
 	var blocks []block
 	for _, ln := range lines {
-		if !strings.Contains(ln, "w w") && !strings.HasPrefix(strings.TrimSpace(ln), "w") {
+		if !strings.Contains(ln, "ww ww") && !strings.HasPrefix(strings.TrimSpace(ln), "ww") {
 			continue
 		}
-		if strings.TrimSpace(ln) == "" || !strings.Contains(ln, "w ") {
+		if strings.TrimSpace(ln) == "" || !strings.Contains(ln, "ww ") {
 			continue
 		}
 		ind := leadingSpacesOf(ln)
@@ -197,11 +199,11 @@ func TestSectionIndentConsumesWidth(t *testing.T) {
 	if len(blocks) != 2 {
 		t.Fatalf("expected 2 wrapped blocks, got %d:\n%s", len(blocks), strings.Join(lines, "\n"))
 	}
-	if blocks[0].indent != 12 || blocks[1].indent != 14 {
-		t.Fatalf("block indents = %d, %d; want 12 and 14", blocks[0].indent, blocks[1].indent)
+	if blocks[0].indent != 13 || blocks[1].indent != 16 {
+		t.Fatalf("block indents = %d, %d; want 13 and 16", blocks[0].indent, blocks[1].indent)
 	}
-	if diff := blocks[0].width - blocks[1].width; diff != 2 {
-		t.Errorf("shallow content %d cells, deep content %d cells; the indent must consume exactly 2 (diff %d)",
+	if diff := blocks[0].width - blocks[1].width; diff != 3 {
+		t.Errorf("shallow content %d cells, deep content %d cells; the indent must consume exactly 3 (diff %d)",
 			blocks[0].width, blocks[1].width, diff)
 	}
 }
@@ -219,11 +221,11 @@ func TestSectionSetextAndSibling(t *testing.T) {
 	}{
 		{"Intro.", 0, 0},
 		{"TITLE ONE", 0, 1},
-		{"under one.", 0, 0},
-		{"Title Two", 2, 0},
-		{"under two.", 2, 0},
+		{"under one.", 1, 0},
+		{"Title Two", 3, 0},
+		{"under two.", 4, 0},
 		{"BACK", 0, 1},
-		{"back to zero.", 0, 0},
+		{"back to zero.", 1, 0},
 	}
 	for _, tc := range tt {
 		i := findLine(lines, tc.text)
@@ -246,11 +248,11 @@ func TestListInsideIndent(t *testing.T) {
 		text   string
 		indent int
 	}{
-		{"Intro line.", 0},
-		{"• one", 2}, // list sits 2 inside the section's text edge
-		{"• two two", 2},
-		{"1. ord", 2},
-		{"Tail.", 0},
+		{"Intro line.", 1}, // the H1's body indent
+		{"• one", 3},       // the list base indent (2) on top of the body indent
+		{"• two two", 3},
+		{"1. ord", 3},
+		{"Tail.", 1},
 	} {
 		i := findLine(lines, tc.text)
 		if i < 0 {
@@ -359,14 +361,17 @@ func TestBoxedTableFrame(t *testing.T) {
 	// inner lines), around the cell layout glamour computed — column
 	// widths, padding and alignment preserved (the right-aligned column
 	// keeps its alignment; the auto-expanded widths keep their padding).
+	// The section body indent consumes wrap width, so the resizer's
+	// budget is one column narrower and the last expandable column
+	// carries the loss.
 	want := []string{
-		"┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━┓",
-		"┃ Book                   ┃ Author                 ┃               Chapters ┃",
-		"┣━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━┫",
-		"┃ Genesis                │ Moses                  │                     50 ┃",
-		"┠────────────────────────┼────────────────────────┼────────────────────────┨",
-		"┃ Exodus                 │ Moses                  │                     40 ┃",
-		"┗━━━━━━━━━━━━━━━━━━━━━━━━┷━━━━━━━━━━━━━━━━━━━━━━━━┷━━━━━━━━━━━━━━━━━━━━━━━━┛",
+		"┏━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━┓",
+		"┃ Book                   ┃ Author                 ┃              Chapters ┃",
+		"┣━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━┫",
+		"┃ Genesis                │ Moses                  │                    50 ┃",
+		"┠────────────────────────┼────────────────────────┼───────────────────────┨",
+		"┃ Exodus                 │ Moses                  │                    40 ┃",
+		"┗━━━━━━━━━━━━━━━━━━━━━━━━┷━━━━━━━━━━━━━━━━━━━━━━━━┷━━━━━━━━━━━━━━━━━━━━━━━┛",
 	}
 	i := findLine(lines, "Book")
 	if i < 1 {

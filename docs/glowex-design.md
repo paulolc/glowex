@@ -542,12 +542,12 @@ chosen.
    a git submodule. Rationale: a fresh clone builds with `go build ./...`
    and no external checkout or submodule step, the build is deterministic
    and offline after ordinary module downloads, and the module path stays
-   `charm.land/glamour/v2`. The copy is the `glowex` branch at `5edb017`
-   (fork documentation says its first release is v2.2.0); the require
-   line names `v2.1.0`, the upstream baseline the fork is a superset of,
-   because a directory replace ignores the require version. Updating the
-   fork is a deliberate copy-and-review step, recorded in Boundaries; no
-   git tag is created for glowex.
+   `charm.land/glamour/v2`. The copy is the `glowex` branch at `2b1db06`
+   (the fork's v2.2.1; the fork documentation records v2.2.0 as its first
+   release); the require line names `v2.1.0`, the upstream baseline the
+   fork is a superset of, because a directory replace ignores the require
+   version. Updating the fork is a deliberate copy-and-review step,
+   recorded in Boundaries; no git tag is created for glowex.
 2. **Renderer configuration (Task 2).** The pager renderer sets
    `WithLinkDestinationPolicy(LinkDestinationsHidden)`,
    `WithTableFrame(TableFrameHeavyBox)`,

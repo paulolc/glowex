@@ -9,15 +9,20 @@ import (
 	"github.com/microcosm-cc/bluemonday"
 )
 
-// MaxSectionIndent is the cap on the total section indentation applied by
-// [Options.SectionIndentStep], no matter the heading level.
-const MaxSectionIndent = 8
+// MaxSectionIndent is the cap on a heading's section indentation, no matter
+// the heading level. Section body content is indented one column beyond its
+// heading, so it can reach MaxSectionIndent+1.
+const MaxSectionIndent = 12
+
+// sectionBodyIndent is how many columns a section's body content is indented
+// beyond its heading (the hanging part of the scheme).
+const sectionBodyIndent = 1
 
 // sectionState tracks which section of the document is being rendered, i.e.
 // the level of the most recent heading. It lives behind a pointer so that
 // elements receiving RenderContext by value can update it.
 type sectionState struct {
-	// level is the level of the current section; 1 before the first
+	// level is the level of the current section; 0 before the first
 	// heading, so that content preceding any heading is not indented.
 	level int
 }
@@ -62,17 +67,17 @@ func NewRenderContext(options Options) RenderContext {
 		stripper:         bluemonday.StrictPolicy(),
 		pendingImages:    &[]string{},
 		graphicsCommands: &[]string{},
-		section:          &sectionState{level: 1},
+		section:          &sectionState{level: 0},
 	}
 }
 
-// resetSection starts a new document render at section level 1, so that
+// resetSection starts a new document render at section level 0, so that
 // content preceding the first heading is not indented.
 func (ctx RenderContext) resetSection() {
 	if ctx.section == nil {
 		return
 	}
-	*ctx.section = sectionState{level: 1}
+	*ctx.section = sectionState{level: 0}
 }
 
 // setSection records the section that follows a heading of the given level.
@@ -91,27 +96,26 @@ func (ctx RenderContext) sectionLevel() int {
 	return ctx.section.level
 }
 
-// sectionIndent returns the indentation of the section currently being
-// rendered: (level - 1) * step, capped at [MaxSectionIndent]. It returns 0
-// when section indentation is disabled.
+// sectionIndent returns the indentation of the body content of the section
+// currently being rendered: the heading's indentation plus one column. It
+// returns 0 before the first heading and when section indentation is
+// disabled.
 func (ctx RenderContext) sectionIndent() uint {
-	if ctx.options.SectionIndentStep <= 0 {
+	if ctx.options.SectionIndentStep <= 0 || ctx.sectionLevel() < 1 {
+		return 0
+	}
+	return headingSectionIndent(ctx.sectionLevel(), ctx.options.SectionIndentStep) + sectionBodyIndent
+}
+
+// headingSectionIndent returns the indentation of a heading of the given
+// level: (level - 1) * step, capped at [MaxSectionIndent].
+func headingSectionIndent(level, step int) uint {
+	if step <= 0 || level < 1 {
 		return 0
 	}
 	// Clamp the step first: any step above the cap yields the cap for
 	// every level that indents at all, and the small multiplier keeps the
 	// product from overflowing.
-	step := uint(min(ctx.options.SectionIndentStep, MaxSectionIndent))
-	indent := (uint(ctx.sectionLevel()) - 1) * step
-	return min(indent, MaxSectionIndent)
-}
-
-// headingSectionIndent returns the indentation of a heading of the given
-// level: headings are indented at their own level.
-func headingSectionIndent(level, step int) uint {
-	if step <= 0 {
-		return 0
-	}
 	step = min(step, MaxSectionIndent)
 	indent := uint(level-1) * uint(step)
 	return min(indent, MaxSectionIndent)

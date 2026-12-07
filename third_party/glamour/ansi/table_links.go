@@ -33,12 +33,11 @@ const (
 	linkTypeRegular
 )
 
-func (e *TableElement) printTableLinks(ctx RenderContext) {
+func (e *TableElement) printTableLinks(ctx RenderContext, w io.Writer) {
 	if !e.shouldPrintTableLinks(ctx) {
 		return
 	}
 
-	w := ctx.blockStack.Current().Block
 	termWidth := int(ctx.blockStack.Width(ctx))
 
 	renderLinkText := func(link tableLink, position, padding int) string {

@@ -61,7 +61,7 @@ type sourceAnalysis struct {
 
 	lines      []string // source split into lines (no trailing \n)
 	lineStart  []int    // byte offset of each line
-	lineIndent []int    // section indent per line, for segment rendering
+	lineIndent []int    // section body indent per line, for segment rendering
 	headingLn  map[int]bool
 	sectionLn  map[int]bool // top-level heading lines (they open sections)
 	codeLn     map[int]bool
@@ -403,10 +403,11 @@ func analyzeSource(source string) *sourceAnalysis {
 		a.sectionOf[i] = cur
 	}
 
-	// Section indent per line: a section's content sits (level-1)*2
-	// spaces inside the column, capped at 8; the heading line itself is
-	// indented at its own level. Only top-level headings open sections —
-	// a heading inside a blockquote or a list renders there and does not
+	// Section body indent per line: a heading at level L sits
+	// (level-1)*3 spaces inside the column, capped at 12, and the
+	// section's body content one space deeper (1, 4, 7 at levels 1-3;
+	// 13 at levels 5-6). Only top-level headings open sections — a
+	// heading inside a blockquote or a list renders there and does not
 	// re-indent the document.
 	a.lineIndent = make([]int, len(a.lines))
 	si := 0
@@ -459,14 +460,16 @@ func isSetextUnderline(line string) bool {
 	return true
 }
 
-// sectionIndent returns the column indent of a heading's section: H1
-// sections at 0, each level 2 spaces deeper, capped at 8 (design: indented
-// header sections). The indent consumes column width.
+// sectionIndent returns the column indent of a heading's section body:
+// the heading sits (level-1)*3 columns in, capped at 12, and the body
+// content one column deeper (1, 4, 7 at levels 1-3; design: hanging
+// section indentation). Content before the first heading is not
+// indented. The indent consumes column width.
 func sectionIndent(level int) int {
-	if level <= 1 {
+	if level < 1 {
 		return 0
 	}
-	return min((level-1)*2, 8)
+	return min((level-1)*3, 12) + 1
 }
 
 // candidatesForDir returns the match strings (file name sans extension)

@@ -30,9 +30,9 @@ type LinkDestinationPolicy = ansi.LinkDestinationPolicy
 // TableFrame selects how a table's frame is rendered. See [WithTableFrame].
 type TableFrame = ansi.TableFrame
 
-// defaultSectionIndentStep is the section indentation per heading level
-// used by [WithSectionIndentation] when it is enabled with a zero step.
-const defaultSectionIndentStep = 2
+// defaultSectionIndentStep is the heading indentation per level used by
+// [WithSectionIndentation] when it is enabled with a zero step.
+const defaultSectionIndentStep = 3
 
 // WithLinkDestinationPolicy sets how link destinations are rendered.
 // [ansi.LinkDestinationsShown] (the default) renders destinations exactly as
@@ -69,13 +69,15 @@ func WithTableFrame(frame TableFrame) TermRendererOption {
 	}
 }
 
-// WithSectionIndentation indents each section's rendered lines by
-// (heading level - 1) * step, capped at 8 columns: H1 sections and the
-// content before the first heading are not indented, H2 sections by step,
-// H3 by twice step, and so on. Headings are indented at their own level.
+// WithSectionIndentation indents sections with a hanging scheme: a heading
+// at level L is indented (L-1) * step columns, capped at 12, and the
+// section's body content (paragraphs, lists, tables, code, ...) is indented
+// one column more than its heading. H1 sections therefore have their heading
+// at 0 and body at 1, H2 at step and step+1, H3 at 2*step and 2*step+1, and
+// so on. Content before the first heading is not indented.
 // The indentation composes with word wrap (wrapped lines are indented too,
 // and the wrap width shrinks accordingly) and with the table frame option.
-// A step of zero selects the default step of 2.
+// A step of zero selects the default step of 3.
 func WithSectionIndentation(step int) TermRendererOption {
 	return func(tr *TermRenderer) error {
 		if step < 0 {

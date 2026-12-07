@@ -986,7 +986,8 @@ func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 			glamour.WithLinksInCodeBlocks(),
 		}
 		if sectionIndent {
-			// Zero selects the fork's default step of 2, cap 8.
+			// Zero selects the fork's default step of 3, cap 12; the
+			// body content sits one column deeper than its heading.
 			options = append(options, glamour.WithSectionIndentation(0))
 		}
 		if len(extra) > 0 {
