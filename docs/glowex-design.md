@@ -367,7 +367,9 @@ autolink or implicit links, and no appended-destination suffix is stripped.
 
 ### V3 — Indented header sections (backlog B4)
 
-A section's content is indented inside the centred column by
+*(Superseded by the v1.2.1 hanging scheme — see "V3 (superseded)" under
+the v1.2.1 rendering round.)* A section's content is indented inside the
+centred column by
 (heading level − 1) × 2 spaces: H1 sections at 0, H2 at 2, H3 at 4, capped
 at 8. The heading line itself is indented at its own level. Content
 before the first heading is level 0. The indent consumes column width:
@@ -379,7 +381,8 @@ to the terminal's right edge. The renderer is configured with
 
 ### V4/V5 — Heavy-box table frames
 
-Tables render as a complete box grid (`WithTableFrame(TableFrameHeavyBox)`):
+*(Amended by the v1.2.1 alignment fix — see "V4/V5 (amended)" under the
+v1.2.1 rendering round.)* Tables render as a complete box grid (`WithTableFrame(TableFrameHeavyBox)`):
 a heavy outer border and heavy header separator, light column separators
 and light separators between rows, with the normative junction glyphs
 (`┏ ┳ ┓ ┣ ╇ ┫ ┗ ┷ ┛`, heavy `━ ┃`; `┠ ┼ ┨`, light `─ │`). Column widths,
@@ -405,6 +408,61 @@ link texts. Slugs are still computed from the source and lowercased, so
 anchors are unchanged; links inside an H1 are walked and displayed in
 their rendered uppercase form.
 
+## v1.2.1 rendering round
+
+The follow-up that consumes the fork's v2.2.1. The vendored copy in
+`third_party/glamour/` is refreshed to the `glowex` branch at `2b1db06`
+(upstream v2.1.0 plus the v2.2.0 options plus two fixes: the framed
+table's left alignment and the hanging section indentation); the pager
+adopts the new scheme; the release is glowex 1.2.1. Everything
+behavioural is in the TUI pager only; the CLI print path keeps upstream
+glow behaviour. The fork's API is unchanged — the option names and
+signatures stand — so the pager's renderer configuration is untouched;
+what changes is the arithmetic of the pager's own mirror of the scheme.
+
+### V3 (superseded) — Hanging section indentation
+
+`WithSectionIndentation(0)` now selects a hanging scheme: a heading at
+level L is indented (L − 1) × 3 columns, capped at 12, and the section's
+body content — paragraphs, lists, tables, code blocks, block quotes —
+one column deeper. Levels 1-3 give heading indents 0 / 3 / 6 and body
+indents 1 / 4 / 7; levels 5-6 reach the heading cap 12 and body indent
+13. Content before the first heading stays unindented. This supersedes
+the v1.2.0 uniform (level − 1) × 2 scheme (cap 8, headings at their
+body's indent); the settled requirement — sections read as indented
+blocks inside the column, the indent consuming wrap width — is
+unchanged.
+
+The pager's source model follows the fork: `lineIndent` (ui/implicit.go)
+now carries the section's **body** indent. The fork applies heading and
+body indents natively to a segment that starts at a top-level heading;
+the pager indents everything else — continuation prose and code
+segments — to the same body column, and the body indent drives the
+reduced wrap width. Code blocks still start at their section's text edge
+and run to the terminal's right edge, so under an H1 the shared
+code/prose left edge moves one column right, to the body indent.
+
+### V4/V5 (amended) — Framed table aligned with the text column
+
+The framed table's left border now aligns with the surrounding paragraph
+text column: the fork applies the section indent to the table as a whole,
+frame border included, at the top level and inside a section (the table's
+rows previously bypassed the indent, leaving the border at the document
+margin). The normative frame glyphs, the resizer and the wrap behaviour
+are unchanged; the resizer's budget narrows by the section indent exactly
+as a paragraph's does, so a framed table under an H1 is one column
+narrower than in v1.2.0 and still fits its block. The pager's continuation
+segments prefix every rendered line — frame lines included — with the
+same body indent, so the alignment holds there too, whether the fork or
+the pager applied the indent.
+
+### V1 — Version
+
+The release is glowex 1.2.1 (semantic versioning). The source default of
+the `Version` variable in `main.go` is `1.2.1`, so a build from source
+reports `glowex version 1.2.1`; release tooling may still override the
+value via ldflags. No git tag is created before acceptance.
+
 ## Commands
 
 ```
@@ -428,10 +486,14 @@ ui/
                   segments, no text search or suffix stripping)
   implicit.go     NEW: section paths, link-root scan, implicit matching (F0)
                   v1.2.0: rendered-text forms (H1 caps), section indents
+                  v1.2.1: lineIndent carries the section *body* indent
   links_test.go   NEW: fixtures for the map adapter and fragment styling
   implicit_test.go NEW: fixtures for section paths, path compression, matching
   walk_test.go    NEW: page-local walk state machine tests
   render20_test.go NEW (v1.2.0): fixtures for the v1.2.0 behaviours
+                  v1.2.1: expectations moved to the hanging scheme
+  render121_test.go NEW (v1.2.1): hanging indents (0/3/6, 1/4/7) and
+                  framed-table alignment, continuation segments included
   pager.go        selection state, arrow-key handling, follow, history hooks,
                   status-bar destination, margin prefixing; v1.2.0 renderer
                   configuration and link-map pipeline
@@ -441,9 +503,10 @@ utils/
                   scaled headings add terminal rows
 third_party/
   glamour/        v1.2.0: checked-in glowex fork of glamour (ADR 0002)
+                  v1.2.1: refreshed to the fork's v2.2.1 (2b1db06)
 GLOSSARY.md       NEW (this project's language)
 docs/             NEW: this design + adr/
-main.go           v1.2.0: Version source default "1.2.0"
+main.go           v1.2.1: Version source default "1.2.1"
 ```
 
 Everything else is upstream glow, untouched (Q7).
@@ -542,10 +605,11 @@ chosen.
    a git submodule. Rationale: a fresh clone builds with `go build ./...`
    and no external checkout or submodule step, the build is deterministic
    and offline after ordinary module downloads, and the module path stays
-   `charm.land/glamour/v2`. The copy is the `glowex` branch at `2b1db06`
-   (the fork's v2.2.1; the fork documentation records v2.2.0 as its first
-   release); the require line names `v2.1.0`, the upstream baseline the
-   fork is a superset of, because a directory replace ignores the require
+   `charm.land/glamour/v2`. The copy was the `glowex` branch at
+   `5edb017` (fork documentation says its first release is v2.2.0); the
+   v1.2.1 round refreshes it to `2b1db06` (see the v1.2.1 register);
+   the require line names `v2.1.0`, the upstream baseline the fork is
+   a superset of, because a directory replace ignores the require
    version. Updating the fork is a deliberate copy-and-review step,
    recorded in Boundaries; no git tag is created for glowex.
 2. **Renderer configuration (Task 2).** The pager renderer sets
@@ -656,3 +720,55 @@ chosen.
     and text-sized headings. Table-frame expectations use the fork's
     column widths (entry 8), and the no-destinations fixture expects no
     table endnote (entry 3).
+
+## Assumptions register (v1.2.1 rendering round)
+
+Every choice the v1.2.1 brief left open, as implemented. The refresh and
+the adoption landed as one commit (vendor + pager), because the suite
+is red between them: the vendored fork changes rendering the pager tests
+pin, and the pager's own indent bookkeeping must follow in the same
+step.
+
+1. **Fork refresh (Task 1, ADR 0002).** `third_party/glamour/` is a
+   clean copy of the `glowex` branch at `2b1db06` — 270 tracked files,
+   no `.git` — taken with `git archive`, so modes and content match the
+   fork exactly. The module path (`charm.land/glamour/v2`), the require
+   line (`v2.1.0`, the upstream baseline) and the relative directory
+   replace are unchanged; the fork's version is declared in its own
+   documentation (`third_party/glamour/docs/glowex-fork.md`, v2.2.1)
+   and in this register, not by a tag. The two consumed commits are
+   the framed-table left-alignment fix and the hanging section
+   indentation scheme.
+2. **The pager tracks the body indent, not both (Task 2).** The fork
+   renders heading and body indents natively inside a segment that
+   starts at a top-level heading, so the pager's `lineIndent` needs
+   only the section's **body** indent: it drives the reduced wrap width
+   and the manual prefix of continuation and code segments, and
+   segment boundaries still fall at heading lines because the body
+   indent changes there. Consequence: two heading levels that share a
+   body indent (5 and 6, both 13) no longer open separate segments; the
+   fork renders both natively within one segment, which is correct. No
+   fork API changed, so the pager's renderer configuration is
+   untouched apart from its comments.
+3. **Framed-table widths follow the budget (V4/V5 amendment).** The
+   section indent narrows the resizer's budget exactly as it narrows a
+   paragraph's, so a framed table under an H1 is one column narrower
+   than in v1.2.0; the loss lands on the last expandable column (the
+   regenerated golden in `TestBoxedTableFrame`), and alignment and
+   padding rules are unchanged. The pager's continuation segments
+   prefix frame lines with the same body indent as prose, so the
+   border/paragraph alignment holds whether the fork or the pager
+   applied the indent — pinned by `TestFramedTableAlignsAfterCodeSegment`.
+4. **Test arithmetic made exact (Task 4).**
+   `TestSectionIndentConsumesWidth` now repeats 3-cell words: the body
+   indent difference is exactly the step (3), but 2-cell words round
+   at word boundaries and can lose 4 cells — a property of wrapping,
+   not of the indent. The shared code/prose left edge in the walk
+   corpus moved from column 22 to 23 (the H1 body indent); the
+   shared-edge property itself is unchanged. The new fixtures live in
+   `ui/render121_test.go`, named after the round, and look headings up
+   by text rather than style prefixes so they hold with and without
+   the process-wide text-sizing detection.
+5. **Version template (V1).** The source default is `"1.2.1"`; the
+   template and the `unknown (built from source)` fallback are
+   unchanged from v1.2.0. No git tag, per the brief.
