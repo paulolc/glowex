@@ -17,19 +17,21 @@ import (
 
 	"charm.land/glamour/v2"
 	"charm.land/glamour/v2/styles"
-	"github.com/paulolc/glowex/ui"
-	"github.com/paulolc/glowex/utils"
 	"github.com/caarlos0/env/v11"
 	"github.com/charmbracelet/log"
 	gap "github.com/muesli/go-app-paths"
+	"github.com/paulolc/glowex/ui"
+	"github.com/paulolc/glowex/utils"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"golang.org/x/term"
 )
 
 var (
-	// Version as provided by goreleaser.
-	Version = ""
+	// Version as provided by goreleaser; the source default identifies a
+	// build from source as glowex 1.2.0 (semantic versioning — release
+	// tooling may override this via ldflags).
+	Version = "1.2.0"
 	// CommitSHA as provided by goreleaser.
 	CommitSHA = ""
 
@@ -417,9 +419,13 @@ func main() {
 
 func init() {
 	tryLoadConfigFromDefaultPlaces()
+	// glowex: the version report carries the fork's name (the default
+	// template prefixes cobra's command name, which is still "glow"),
+	// with the short commit sha when goreleaser provided one.
 	if len(CommitSHA) >= 7 {
-		vt := rootCmd.VersionTemplate()
-		rootCmd.SetVersionTemplate(vt[:len(vt)-1] + " (" + CommitSHA[0:7] + ")\n")
+		rootCmd.SetVersionTemplate(fmt.Sprintf("glowex version {{.Version}} (%s)\n", CommitSHA[0:7]))
+	} else {
+		rootCmd.SetVersionTemplate("glowex version {{.Version}}\n")
 	}
 	if Version == "" {
 		Version = "unknown (built from source)"
