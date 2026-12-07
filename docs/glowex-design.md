@@ -360,7 +360,9 @@ would be invisible.
 Link provenance comes from the two-way link interface: the pager supplies
 implicit links with `WithExtraLinks` (and `WithLinksInCodeBlocks`) and
 reads every rendered link's destination and fragments from
-`RenderWithLinkMap`. No rendered text is searched for explicit,
+`RenderWithLinkMap`. Images also appear in that map because the renderer
+hyperlinks them; the pager drops them against the source image list, so
+an image is still not a link. No rendered text is searched for explicit,
 autolink or implicit links, and no appended-destination suffix is stripped.
 
 ### V3 — Indented header sections (backlog B4)
@@ -569,7 +571,10 @@ chosen.
    map, so those are still located by a whitespace-tolerant text search
    in source order. This is the one remaining text search; it is limited
    to anchor-only links, whose rendered text is not transformed except
-   for H1 uppercase (handled in source analysis).
+   for H1 uppercase (handled in source analysis). The fork also reports
+   images in the map (it hyperlinks them); the pager drops those entries
+   by matching the source images' alt text or URL and destination, so
+   images stay non-walkable as before.
 5. **Implicit links use the existing filesystem-derived set (Task 3).**
    `scanImplicitLinks` still computes the set exactly as before (word-
    bounded, case-sensitive, longest candidate first, code blocks
