@@ -28,12 +28,13 @@ func TestGlamourRenderTextSizing(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The dark style's H1 has a background color, which renders broken when
-	// scaled, so it is left at normal size.
+	// scaled, so it is left at normal size. H1 renders in ALL CAPS
+	// (v1.2.0).
 	if strings.Contains(out.content, "\x1b]66;s=3;") {
 		t.Errorf("expected H1 with background to not be scaled, got %q", out.content)
 	}
-	if !strings.Contains(out.content, "Hello") {
-		t.Errorf("expected H1 text in pager output, got %q", out.content)
+	if !strings.Contains(out.content, "HELLO") {
+		t.Errorf("expected H1 text in ALL CAPS in pager output, got %q", out.content)
 	}
 	if !strings.Contains(out.content, "\x1b]66;s=2;World\x1b\\") {
 		t.Errorf("expected H2 at 2x scale in pager output, got %q", out.content)

@@ -11,7 +11,7 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/glamour/v2"
-	"github.com/paulolc/glowex/utils"
+	glamansi "charm.land/glamour/v2/ansi"
 	"charm.land/lipgloss/v2"
 	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/log"
@@ -20,6 +20,7 @@ import (
 	"github.com/muesli/reflow/ansi"
 	"github.com/muesli/reflow/truncate"
 	"github.com/muesli/termenv"
+	"github.com/paulolc/glowex/utils"
 )
 
 const (
@@ -961,10 +962,35 @@ func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 	if !isCode {
 		styleOpt = utils.GlamourStyleForPager(m.common.cfg.GlamourStyle)
 	}
-	newRenderer := func(wrap int) (*glamour.TermRenderer, error) {
+
+	// The glowex renderer configuration (design F0-F3, B4). This is the
+	// fork's intended combination: hide link destinations everywhere they
+	// would be printed, locate them from the rendered link map instead;
+	// frame tables with heavy box borders; indent sections by heading
+	// level; give top-level lists a small inside indent; render H1 in
+	// ALL CAPS. Implicit filesystem links are supplied as extra links and
+	// may match inside code blocks.
+	//
+	// sectionIndent says whether the fork's own section indentation is
+	// responsible for the segment: it is for a segment that starts at a
+	// top-level heading (the fork can track the heading), and off for a
+	// continuation segment, which starts mid-section and is indented here.
+	newRenderer := func(wrap int, sectionIndent bool, extra []glamour.ExtraLink) (*glamour.TermRenderer, error) {
 		options := []glamour.TermRendererOption{
 			styleOpt,
 			glamour.WithWordWrap(wrap),
+			glamour.WithLinkDestinationPolicy(glamansi.LinkDestinationsHidden),
+			glamour.WithTableFrame(glamansi.TableFrameHeavyBox),
+			glamour.WithListBaseIndent(2),
+			glamour.WithH1Uppercase(),
+			glamour.WithLinksInCodeBlocks(),
+		}
+		if sectionIndent {
+			// Zero selects the fork's default step of 2, cap 8.
+			options = append(options, glamour.WithSectionIndentation(0))
+		}
+		if len(extra) > 0 {
+			options = append(options, glamour.WithExtraLinks(extra...))
 		}
 		if m.common.cfg.PreserveNewLines {
 			options = append(options, glamour.WithPreservedNewLines())
@@ -976,9 +1002,16 @@ func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 		markdown = utils.WrapCodeBlock(markdown, filepath.Ext(m.currentDocument.Note))
 	}
 
+	a := analyzeSource(markdown)
+	var implicit []srcLink
+	if !isCode && m.common.cfg.ImplicitLinks {
+		implicit = scanImplicitLinks(a, markdown, m.currentDocument.localPath)
+	}
+
 	var out string
+	var outLinks []glamour.Link
 	if isCode {
-		r, err := newRenderer(width)
+		r, err := newRenderer(width, false, nil)
 		if err != nil {
 			return linkBuild{}, fmt.Errorf("error creating glamour renderer: %w", err)
 		}
@@ -989,11 +1022,26 @@ func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 		out = strings.TrimSpace(out)
 	} else {
 		var err error
-		out, err = renderWithCodeSegments(newRenderer, markdown, width)
+		out, outLinks, err = renderWithSegments(newRenderer, markdown, width, a, implicit)
 		if err != nil {
 			return linkBuild{}, err
 		}
-		out = utils.ApplyTextSizing(out)
+		// Text sizing enlarges headings by adding terminal rows. The link
+		// map was produced before sizing, so shift its line numbers to
+		// match the content the pager will display.
+		sized := utils.ApplyTextSizing(out)
+		if sized != out {
+			shift := utils.TextSizingLineShift(out)
+			for i := range outLinks {
+				for j := range outLinks[i].Fragments {
+					line := outLinks[i].Fragments[j].Line
+					if line >= 0 && line < len(shift) {
+						outLinks[i].Fragments[j].Line = line + shift[line]
+					}
+				}
+			}
+			out = sized
+		}
 	}
 
 	// trim lines
@@ -1017,12 +1065,19 @@ func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 		return linkBuild{content: rendered}, nil
 	}
 
-	// glowex: build the link table, strip appended destinations, and
-	// centre the column (design F0-F3).
-	a := analyzeSource(markdown)
-	srcLinks := collectLinks(a, markdown, m.currentDocument.localPath,
-		m.common.cfg.ImplicitLinks)
-	return buildLinkedContent(rendered, srcLinks, a.headings, margin), nil
+	// Centre the column: every line gets the margin prefix, so the
+	// rendered content and the link map's cell columns both shift by the
+	// same amount (buildLinkBuild adds it to the fragments).
+	if margin > 0 {
+		prefix := strings.Repeat(" ", margin)
+		lines = strings.Split(rendered, "\n")
+		for i := range lines {
+			lines[i] = prefix + lines[i]
+		}
+		rendered = strings.Join(lines, "\n")
+	}
+
+	return buildLinkBuild(rendered, outLinks, a, margin), nil
 }
 
 func (m *pagerModel) initWatcher() {

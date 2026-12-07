@@ -10,6 +10,8 @@ import (
 
 	"github.com/paulolc/glowex/utils"
 	"github.com/yuin/goldmark/ast"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 )
 
 // This file implements glowex's implicit links (design F0): a string in a
@@ -36,6 +38,10 @@ type headingInfo struct {
 	text  string
 	slug  string
 	start int // byte offset of the heading text in the source
+	// renderText is the heading text as glamour renders it (equal to text
+	// except for H1, which the pager renders in ALL CAPS). Anchor targets
+	// are located by searching for this form.
+	renderText string
 }
 
 // sourceAnalysis is everything the link pipeline needs from one parse of
@@ -44,13 +50,15 @@ type sourceAnalysis struct {
 	explicit []srcLink     // authored links (inline, reference, autolink)
 	headings []headingInfo // in document order
 
-	lines     []string   // source split into lines (no trailing \n)
-	lineStart []int      // byte offset of each line
-	headingLn map[int]bool
-	codeLn    map[int]bool
-	excluded  [][2]int   // byte ranges never implicitly matched (explicit link text, code spans, image alt text)
-	sectionOf []string   // section path key per line (components joined with \x00)
-	pathOf    map[string][]string
+	lines      []string // source split into lines (no trailing \n)
+	lineStart  []int    // byte offset of each line
+	lineIndent []int    // section indent per line, for segment rendering
+	headingLn  map[int]bool
+	sectionLn  map[int]bool // top-level heading lines (they open sections)
+	codeLn     map[int]bool
+	excluded   [][2]int // byte ranges never implicitly matched (explicit link text, code spans, image alt text)
+	sectionOf  []string // section path key per line (components joined with \x00)
+	pathOf     map[string][]string
 }
 
 func isWordRune(r rune) bool {
@@ -197,6 +205,7 @@ func analyzeSource(source string) *sourceAnalysis {
 	src := []byte(source)
 	a := &sourceAnalysis{
 		headingLn: map[int]bool{},
+		sectionLn: map[int]bool{},
 		codeLn:    map[int]bool{},
 	}
 	a.lines = strings.Split(source, "\n")
@@ -219,13 +228,28 @@ func analyzeSource(source string) *sourceAnalysis {
 	var stack []string // heading texts by level-1 index
 	slugs := &slugger{}
 	type headingAt struct {
-		line int
-		path []string
+		line  int
+		path  []string
+		level int
 	}
 	var headings []headingAt
+	var sectionHeadings []headingAt // top-level headings only, for lineIndent
+
+	// inHeading tracks the level of the heading whose children the walk is
+	// currently inside, so link texts can be stored in their rendered case
+	// (ALL CAPS inside H1).
+	inHeading := 0
+	// autoCursor locates autolinks in the source: goldmark's AutoLink node
+	// carries no child Text, so the range is found by searching for the
+	// link's literal form. The walk visits nodes in document order, so the
+	// cursor advances monotonically.
+	autoCursor := 0
 
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
+			if h, ok := n.(*ast.Heading); ok && h.Level == inHeading {
+				inHeading = 0
+			}
 			return ast.WalkContinue, nil
 		}
 		switch t := n.(type) {
@@ -248,15 +272,28 @@ func analyzeSource(source string) *sourceAnalysis {
 			stack = append(stack, text)
 			path := make([]string, len(stack))
 			copy(path, stack)
-			headings = append(headings, headingAt{line: ln, path: path})
+			headings = append(headings, headingAt{line: ln, path: path, level: t.Level})
+			renderText := text
+			if t.Level == 1 {
+				renderText = cases.Upper(language.English).String(text)
+			}
 			a.headings = append(a.headings, headingInfo{
-				text:  text,
-				slug:  slugs.slug(text),
-				start: start,
+				text:       text,
+				slug:       slugs.slug(text),
+				start:      start,
+				renderText: renderText,
 			})
+			if t.Parent() != nil && t.Parent().Kind() == ast.KindDocument {
+				sectionHeadings = append(sectionHeadings, headingAt{line: ln, level: t.Level})
+				a.sectionLn[ln] = true
+			}
+			inHeading = t.Level
 		case *ast.Link:
 			text := nodeText(src, t)
 			if start, end, ok := nodeRange(t); ok && text != "" {
+				if inHeading == 1 {
+					text = cases.Upper(language.English).String(text)
+				}
 				a.explicit = append(a.explicit, srcLink{
 					text:  text,
 					dest:  string(t.Destination),
@@ -269,13 +306,21 @@ func analyzeSource(source string) *sourceAnalysis {
 			}
 		case *ast.AutoLink:
 			u := string(t.URL(src))
-			if start, end, ok := nodeRange(t); ok && u != "" {
+			if u != "" {
+				start, end := autoLinkRange(src, u, autoCursor)
+				autoCursor = max(end, autoCursor)
+				text := u
+				if inHeading == 1 {
+					text = cases.Upper(language.English).String(text)
+				}
 				a.explicit = append(a.explicit, srcLink{
-					text:  u,
+					text:  text,
 					dest:  u,
 					start: start,
 				})
-				a.excluded = append(a.excluded, [2]int{start, end})
+				if end > start {
+					a.excluded = append(a.excluded, [2]int{start, end})
+				}
 			}
 		case *ast.CodeSpan:
 			if start, end, ok := nodeRange(t); ok {
@@ -339,8 +384,43 @@ func analyzeSource(source string) *sourceAnalysis {
 		a.sectionOf[i] = cur
 	}
 
+	// Section indent per line: a section's content sits (level-1)*2
+	// spaces inside the column, capped at 8; the heading line itself is
+	// indented at its own level. Only top-level headings open sections —
+	// a heading inside a blockquote or a list renders there and does not
+	// re-indent the document.
+	a.lineIndent = make([]int, len(a.lines))
+	si := 0
+	scur := 0
+	for i := range a.lines {
+		for si < len(sectionHeadings) && sectionHeadings[si].line <= i {
+			scur = sectionIndent(sectionHeadings[si].level)
+			si++
+		}
+		a.lineIndent[i] = scur
+	}
+
 	sort.Slice(a.excluded, func(i, j int) bool { return a.excluded[i][0] < a.excluded[j][0] })
 	return a
+}
+
+// autoLinkRange finds an autolink's byte range in the source at or after
+// from: the bracketed form <url> first, then the bare url (GFM linkifies
+// bare URLs and emails into autolinks without brackets; a linkified
+// email's URL carries a mailto: scheme the source text does not).
+func autoLinkRange(src []byte, u string, from int) (int, int) {
+	at := min(from, len(src))
+	candidates := []string{"<" + u + ">", u}
+	if s := strings.TrimPrefix(u, "mailto:"); s != u {
+		candidates = append(candidates, s)
+	}
+	for _, cand := range candidates {
+		if i := strings.Index(string(src[at:]), cand); i >= 0 {
+			start := at + i
+			return start, start + len(cand)
+		}
+	}
+	return from, from
 }
 
 func isSetextUnderline(line string) bool {
@@ -358,6 +438,16 @@ func isSetextUnderline(line string) bool {
 		}
 	}
 	return true
+}
+
+// sectionIndent returns the column indent of a heading's section: H1
+// sections at 0, each level 2 spaces deeper, capped at 8 (design: indented
+// header sections). The indent consumes column width.
+func sectionIndent(level int) int {
+	if level <= 1 {
+		return 0
+	}
+	return min((level-1)*2, 8)
 }
 
 // candidatesForDir returns the match strings (file name sans extension)

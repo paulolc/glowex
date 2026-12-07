@@ -220,3 +220,29 @@ func lineIndex(t *testing.T, lines []string, substr string) int {
 	t.Fatalf("no line contains %q", substr)
 	return -1
 }
+
+func TestTextSizingLineShift(t *testing.T) {
+	in := "before\n" +
+		markerOpen(2) + "## Head" + markerClose + "\n" +
+		"after\n" +
+		markerOpen(1) + " H1" + markerClose + "\n" +
+		"end"
+	shift := TextSizingLineShift(in)
+	want := []int{0, 0, 1, 1, 3}
+	if len(shift) != len(want) {
+		t.Fatalf("shift len = %d, want %d (%v)", len(shift), len(want), shift)
+	}
+	for i := range want {
+		if shift[i] != want[i] {
+			t.Errorf("shift[%d] = %d, want %d (all %v)", i, shift[i], want[i], shift)
+		}
+	}
+	// The shifted lines land on the content they came from.
+	lines := strings.Split(ApplyTextSizing(in), "\n")
+	if lines[2+shift[2]] != "after" {
+		t.Errorf("after line at %d = %q", 2+shift[2], lines[2+shift[2]])
+	}
+	if lines[4+shift[4]] != "end" {
+		t.Errorf("end line at %d = %q", 4+shift[4], lines[4+shift[4]])
+	}
+}

@@ -166,6 +166,56 @@ func headingRows(level int) int {
 	return 2
 }
 
+// TextSizingLineShift reports, for every line of s, how many lines
+// ApplyTextSizing inserts before that line. Callers that locate content by
+// line number (the pager's link map) use it to keep their line numbers
+// pointing at the same content after text sizing has enlarged headings:
+// the scaled heading occupies extra terminal rows, which shifts everything
+// below it down. s must be the same string ApplyTextSizing was applied to.
+func TextSizingLineShift(s string) []int {
+	lineCount := strings.Count(s, "\n") + 1
+	shift := make([]int, lineCount)
+	extra := 0
+	search := 0
+	for search < len(s) {
+		rel := strings.Index(s[search:], markerPrefix)
+		if rel < 0 {
+			break
+		}
+		start := search + rel
+		level := markerLevel(s[start:])
+		if level < 1 || level > 3 {
+			search = start + len(markerPrefix)
+			continue
+		}
+		open := markerOpen(level)
+		if !strings.HasPrefix(s[start:], open) {
+			search = start + len(markerPrefix)
+			continue
+		}
+		body := start + len(open)
+		relClose := strings.Index(s[body:], markerClose)
+		if relClose < 0 {
+			break
+		}
+		span := s[body : body+relClose]
+		spanLines := strings.Count(span, "\n") + 1
+		startLine := strings.Count(s[:start], "\n")
+		rows := headingRows(level) - 1
+		for k := 0; k < spanLines; k++ {
+			if line := startLine + k; line < lineCount {
+				shift[line] = extra + k*rows
+			}
+		}
+		extra += spanLines * rows
+		for line := startLine + spanLines; line < lineCount; line++ {
+			shift[line] = extra
+		}
+		search = body + relClose + len(markerClose)
+	}
+	return shift
+}
+
 // ApplyTextSizing replaces the heading markers inserted by
 // AddHeadingSizeMarkers with kitty text sizing (OSC 66) sequences: level 1
 // headings are scaled 3x, level 2 headings 2x, and level 3 headings 1.5x via

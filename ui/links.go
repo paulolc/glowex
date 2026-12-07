@@ -13,13 +13,18 @@ import (
 	"github.com/yuin/goldmark/text"
 )
 
-// This file locates link spans in glamour's rendered output (ADR 0001:
-// post-processing, not a glamour fork) and produces the pager's final
-// content: appended destinations stripped, centred-column margin applied,
-// every link's span recorded for walking and highlighting.
+// This file turns glamour's rendered output into the pager's content and
+// link table. Since v1.2.0 glamour (the glowex fork) reports links through
+// its link map, so the pager no longer searches the rendered text for
+// them: RenderWithLinkMap supplies each link's destination and its cell
+// spans directly. The file still owns what the fork does not: the
+// segmented render that lets code blocks run past the prose column, the
+// section-context glue around those segments, and the styling of link
+// fragments for the pager.
 
 // markdownParser matches the parser family glamour itself uses, so the
-// links and headings extracted here line up with what glamour renders.
+// implicit links and headings extracted here line up with what glamour
+// renders.
 func markdownParser() goldmark.Markdown {
 	return goldmark.New(goldmark.WithExtensions(extension.GFM))
 }
@@ -49,23 +54,22 @@ func classifyDest(dest string) linkKind {
 var schemeRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
 
 // spanFrag is one line's worth of a link's rendered span: byte offsets
-// within that rendered line.
+// within that rendered line, and the cell (display-width) columns for
+// mouse hit-testing.
 type spanFrag struct {
-	line       int
-	start, end int
-	// cstart and cend are the fragment's cell (display-width) columns
-	// within its line, for mouse hit-testing.
+	line         int
+	start, end   int
 	cstart, cend int
 }
 
 // docLink is a link in the rendered document, ready for the pager.
 type docLink struct {
-	text string
-	dest string // as authored
-	kind linkKind
+	text  string
+	dest  string // as authored
+	kind  linkKind
 	frags []spanFrag
 	// line and col give the position of the link's first fragment
-	// (rendered line, plain-text column) for positional navigation.
+	// (rendered line, cell column) for positional navigation.
 	line, col int
 }
 
@@ -100,8 +104,8 @@ func (l docLink) visibleIn(top, bottom int) bool {
 // to plain byte offset i; lineOfPlain[i] is the rendered line containing
 // plain byte offset i.
 type plainMap struct {
-	plain      string
-	rawOfPlain []int
+	plain       string
+	rawOfPlain  []int
 	lineOfPlain []int
 }
 
@@ -174,7 +178,7 @@ type linkBuild struct {
 	anchors map[string]int // slug -> rendered line
 }
 
-// --- segmented rendering (design F3) ---
+// --- segmented rendering (design F3; v1.2.0: section-aware segments) ---
 //
 // Glamour applies its word wrap to code blocks too, which destroys
 // preformatted content (diagrams) at the column width. glowex renders
@@ -182,51 +186,88 @@ type linkBuild struct {
 // wrapping disabled, so code lines keep their natural width; the pager
 // clips them at the terminal edge instead — never wrapped, never
 // clipped at the column.
+//
+// A segment either starts at a top-level heading, in which case the fork's
+// section-indentation option applies natively (including the reduced wrap
+// width), or it is a continuation (the preamble, the prose after a code
+// block) whose section indent is applied here after rendering at the
+// reduced width. Code segments are always rendered unwrapped and indented
+// to their section's left edge.
 
 type sourceSegment struct {
-	code bool
-	text string
+	code    bool
+	heading bool // starts at a top-level heading, so the fork can set the section
+	indent  int  // section indent (cells); code segments carry their section's
+	text    string
+	lo, hi  int // source line range covered by the segment
 }
 
-// splitCodeSegments splits markdown into alternating prose and fenced
-// code segments. Fence lines belong to the code segment.
-func splitCodeSegments(markdown string) []sourceSegment {
+// splitRenderSegments splits markdown into segments at fenced code blocks
+// and at section-indent transitions. Fence lines belong to the code
+// segment; an indent transition opens a new segment at the heading line.
+func splitRenderSegments(markdown string, a *sourceAnalysis) []sourceSegment {
 	lines := strings.Split(markdown, "\n")
 	var segs []sourceSegment
 	var cur []string
 	curCode := false
+	curIndent := 0
+	curLo := 0
+	if len(a.lineIndent) > 0 {
+		curIndent = a.lineIndent[0]
+	}
 	inFence := false
 	var fenceMark byte
-	flush := func() {
-		if len(cur) > 0 {
-			segs = append(segs, sourceSegment{code: curCode, text: strings.Join(cur, "\n")})
-			cur = nil
+	flush := func(hi int) {
+		if len(cur) == 0 {
+			return
 		}
+		heading := !curCode && curLo >= 0 && curLo < len(a.lines) && a.sectionLn[curLo]
+		segs = append(segs, sourceSegment{
+			code:    curCode,
+			heading: heading,
+			indent:  curIndent,
+			text:    strings.Join(cur, "\n"),
+			lo:      curLo,
+			hi:      hi,
+		})
+		cur = nil
 	}
-	for _, ln := range lines {
+	for i, ln := range lines {
 		trimmed := strings.TrimLeft(ln, " ")
 		indent := len(ln) - len(trimmed)
 		fence := indent <= 3 && len(trimmed) >= 3 &&
 			(strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~"))
 		switch {
 		case fence && !inFence:
-			if !curCode {
-				flush()
-				curCode = true
-			}
+			flush(i - 1)
+			curCode = true
 			inFence = true
 			fenceMark = trimmed[0]
+			curLo = i
+			if i < len(a.lineIndent) {
+				curIndent = a.lineIndent[i]
+			}
 			cur = append(cur, ln)
 		case fence && inFence && trimmed[0] == fenceMark:
 			inFence = false
 			cur = append(cur, ln)
-			flush()
+			flush(i)
 			curCode = false
 		default:
+			if len(cur) == 0 {
+				// A fresh segment starts at this line (after a fence
+				// close or an indent transition).
+				curLo = i
+			}
+			if !curCode && i < len(a.lineIndent) && a.lineIndent[i] != curIndent {
+				flush(i - 1)
+				curIndent = a.lineIndent[i]
+				curLo = i
+			}
 			cur = append(cur, ln)
 		}
 	}
-	flush()
+	flush(len(lines) - 1)
 	return segs
 }
 
@@ -249,10 +290,7 @@ func referenceDefinitions(markdown string) string {
 // text from a rendered fragment.
 func trimBlankLines(s string) string {
 	lines := strings.Split(s, "\n")
-	lo := 0
-	for lo < len(lines) && strings.TrimSpace(buildPlainMap(lines[lo]).plain) == "" {
-		lo++
-	}
+	lo := leadingBlankLines(s)
 	hi := len(lines)
 	for hi > lo && strings.TrimSpace(buildPlainMap(lines[hi-1]).plain) == "" {
 		hi--
@@ -260,173 +298,303 @@ func trimBlankLines(s string) string {
 	return strings.Join(lines[lo:hi], "\n")
 }
 
-// renderWithCodeSegments renders markdown segment by segment using
-// renderers from newRenderer (parameterised by wrap width) and joins
-// the fragments with the single blank line glamour puts between
-// blocks. Without fenced code blocks it is a single render, exactly
-// as upstream.
-func renderWithCodeSegments(newRenderer func(int) (*glamour.TermRenderer, error), markdown string, width int) (string, error) {
-	segs := splitCodeSegments(markdown)
-	hasCode := false
-	for _, s := range segs {
-		if s.code {
-			hasCode = true
-		}
+// leadingBlankLines counts the blank rendered lines at the start of s.
+func leadingBlankLines(s string) int {
+	lines := strings.Split(s, "\n")
+	lo := 0
+	for lo < len(lines) && strings.TrimSpace(buildPlainMap(lines[lo]).plain) == "" {
+		lo++
 	}
-	if !hasCode {
-		r, err := newRenderer(width)
-		if err != nil {
-			return "", fmt.Errorf("error creating glamour renderer: %w", err)
-		}
-		out, err := r.Render(markdown)
-		if err != nil {
-			return "", fmt.Errorf("error rendering markdown: %w", err)
-		}
-		return out, nil
+	return lo
+}
+
+// indentLines prefixes every line with n spaces.
+func indentLines(s string, n int) string {
+	if n <= 0 {
+		return s
 	}
+	prefix := strings.Repeat(" ", n)
+	lines := strings.Split(s, "\n")
+	for i := range lines {
+		lines[i] = prefix + lines[i]
+	}
+	return strings.Join(lines, "\n")
+}
+
+// segmentRenderer builds a renderer for one segment: wrap is the word-wrap
+// width, sectionIndent says whether the fork's section-indentation option
+// is responsible for the segment's indentation, and extra are the implicit
+// links that occur in the segment.
+type segmentRenderer func(wrap int, sectionIndent bool, extra []glamour.ExtraLink) (*glamour.TermRenderer, error)
+
+// extraLinksForSegment returns the implicit links whose source offsets fall
+// inside the segment, deduplicated by text and destination. Supplying only
+// the segment's own links keeps a name that maps to different files in
+// different sections resolving as it did before the fork ("Genesis" is a
+// different book in two chapter directories).
+func extraLinksForSegment(links []srcLink, seg sourceSegment, a *sourceAnalysis) []glamour.ExtraLink {
+	if len(links) == 0 || a == nil || seg.lo < 0 || seg.lo >= len(a.lineStart) || seg.hi < seg.lo || seg.hi >= len(a.lineStart) {
+		return nil
+	}
+	lo := a.lineStart[seg.lo]
+	hi := a.lineStart[seg.hi] + len(a.lines[seg.hi]) + 1
+	seen := map[string]bool{}
+	var out []glamour.ExtraLink
+	for _, l := range links {
+		if !l.implicit || l.start < lo || l.start >= hi {
+			continue
+		}
+		key := l.text + "\x00" + l.dest
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, glamour.ExtraLink{Text: l.text, Destination: l.dest})
+	}
+	return out
+}
+
+// renderWithSegments renders markdown segment by segment using renderers
+// from newRenderer and returns the combined output plus the link map in
+// final output coordinates. A single prose segment at the column's left
+// edge renders in one pass, exactly as upstream; anything else renders per
+// segment: heading segments at the full width (the fork indents them and
+// consumes the indent from the wrap width), continuation prose at the
+// reduced width followed by its indent prefix, and code unwrapped followed
+// by its section's prefix.
+func renderWithSegments(
+	newRenderer segmentRenderer,
+	markdown string,
+	width int,
+	a *sourceAnalysis,
+	implicit []srcLink,
+) (string, []glamour.Link, error) {
+	segs := splitRenderSegments(markdown, a)
+	single := len(segs) == 1 && !segs[0].code && (segs[0].heading || segs[0].indent == 0)
+	if single {
+		seg := segs[0]
+		r, err := newRenderer(width, seg.heading, extraLinksForSegment(implicit, seg, a))
+		if err != nil {
+			return "", nil, fmt.Errorf("error creating glamour renderer: %w", err)
+		}
+		out, links, err := r.RenderWithLinkMap(markdown)
+		if err != nil {
+			return "", nil, fmt.Errorf("error rendering markdown: %w", err)
+		}
+		return out, links, nil
+	}
+
 	refs := referenceDefinitions(markdown)
 	var parts []string
+	var outLinks []glamour.Link
+	line := 1 // the combined output starts with a blank line
 	for _, seg := range segs {
 		wrap := width
+		sectionIndent := seg.heading
 		body := seg.text
 		if seg.code {
 			wrap = 0
-		} else if refs != "" {
+			sectionIndent = false
+		} else if !seg.heading {
+			// A continuation starts mid-section. Render at the reduced
+			// width and apply the section indent here, since the fork's
+			// section state resets to level 0 at the start of a render.
+			wrap = max(width-seg.indent, 1)
+		}
+		if !seg.code && refs != "" {
 			body += "\n\n" + refs
 		}
-		r, err := newRenderer(wrap)
+		// A segment that starts at a top-level heading is indented by the
+		// fork itself; everything else is indented here.
+		manualIndent := seg.indent
+		if seg.heading {
+			manualIndent = 0
+		}
+		r, err := newRenderer(wrap, sectionIndent, extraLinksForSegment(implicit, seg, a))
 		if err != nil {
-			return "", fmt.Errorf("error creating glamour renderer: %w", err)
+			return "", nil, fmt.Errorf("error creating glamour renderer: %w", err)
 		}
-		out, err := r.Render(body)
+		out, links, err := r.RenderWithLinkMap(body)
 		if err != nil {
-			return "", fmt.Errorf("error rendering markdown: %w", err)
+			return "", nil, fmt.Errorf("error rendering markdown: %w", err)
 		}
-		if trimmed := trimBlankLines(out); trimmed != "" {
-			parts = append(parts, trimmed)
-		}
-	}
-	return "\n" + strings.Join(parts, "\n\n") + "\n", nil
-}
-
-// buildLinkedContent takes glamour's rendered output plus the source
-// links in document order and produces the pager's content: appended
-// destinations removed, each line prefixed with margin spaces, link spans
-// located. Links whose text cannot be found in the output are dropped.
-func buildLinkedContent(rendered string, links []srcLink, headings []headingInfo, margin int) linkBuild {
-	// Pass 1: find the " destination" suffix glamour appended after each
-	// explicit link's text, as raw byte ranges to delete.
-	pm := buildPlainMap(rendered)
-	var strip [][2]int
-	cursor := 0
-	for _, l := range links {
-		if l.implicit || l.text == "" {
+		lead := leadingBlankLines(out)
+		trimmed := trimBlankLines(out)
+		if trimmed == "" {
 			continue
 		}
-		_, textEnd, ok := findMatch(pm.plain, cursor, l.text)
-		if !ok {
-			continue
+		if manualIndent > 0 {
+			trimmed = indentLines(trimmed, manualIndent)
 		}
-		if classifyDest(l.dest) != kindAnchor {
-			if end, ok := matchSuffix(pm.plain, textEnd, l.dest); ok {
-				strip = append(strip, [2]int{pm.rawOfPlain[textEnd], pm.rawOfPlain[end]})
-				cursor = end
-				continue
+		for _, l := range links {
+			frags := make([]glamour.LinkFragment, 0, len(l.Fragments))
+			for _, f := range l.Fragments {
+				f.Line += line - lead
+				if manualIndent > 0 {
+					f.Start += manualIndent
+					f.End += manualIndent
+				}
+				frags = append(frags, f)
+			}
+			if len(frags) > 0 {
+				outLinks = append(outLinks, glamour.Link{Destination: l.Destination, Fragments: frags})
 			}
 		}
-		cursor = textEnd
+		parts = append(parts, trimmed)
+		line += strings.Count(trimmed, "\n") + 2 // lines + the joining blank line
 	}
-	cleaned := deleteRanges(rendered, strip)
+	if len(parts) == 0 {
+		return "", outLinks, nil
+	}
+	return "\n" + strings.Join(parts, "\n\n") + "\n", outLinks, nil
+}
 
-	// Apply the centred-column margin.
-	if margin > 0 {
-		prefix := strings.Repeat(" ", margin)
-		lines := strings.Split(cleaned, "\n")
-		for i := range lines {
-			lines[i] = prefix + lines[i]
-		}
-		cleaned = strings.Join(lines, "\n")
+// buildLinkBuild converts the fork's link map into the pager's link table
+// and locates the heading anchors. content is the final rendered content
+// (after the centring margin); links are in pre-margin, pre-text-sizing
+// coordinates. Anchor-only links have no OSC 8 sequence, so the fork does
+// not report them; the source analysis still supplies those, and they are
+// located by text in the final content like heading anchors.
+func buildLinkBuild(content string, links []glamour.Link, a *sourceAnalysis, margin int) linkBuild {
+	pm := buildPlainMap(content)
+	plainLines := strings.Split(pm.plain, "\n")
+	rawLines := strings.Split(content, "\n")
+	rawLineStart := make([]int, len(rawLines))
+	off := 0
+	for i, ln := range rawLines {
+		rawLineStart[i] = off
+		off += len(ln) + 1
 	}
+	out := linkBuild{content: content, anchors: map[string]int{}}
 
-	// Pass 2: locate every link's span in the final content. Explicit
-	// links are located first: they are reliable anchors. An implicit
-	// link is then searched only in the gap between the explicit spans
-	// surrounding it in source order, so an implicit occurrence that
-	// cannot be located in its own region (e.g. clipped away at the
-	// terminal edge) never falls through and consumes a later explicit
-	// link's text.
-	pm = buildPlainMap(cleaned)
-	out := linkBuild{content: cleaned, anchors: map[string]int{}}
-	spans := make([][2]int, len(links))
-	located := make([]bool, len(links))
-	cursor = 0
-	for i, l := range links {
-		if l.implicit || l.text == "" {
+	// Map links: the fork already knows the destination and cell spans.
+	for _, l := range links {
+		var frags []spanFrag
+		for _, f := range l.Fragments {
+			if f.Line < 0 || f.Line >= len(rawLines) {
+				continue
+			}
+			start := f.Start + margin
+			end := f.End + margin
+			width := runewidth.StringWidth(plainLines[f.Line])
+			if start >= width || end <= start {
+				continue
+			}
+			if end > width {
+				end = width
+			}
+			raw := buildPlainMap(rawLines[f.Line])
+			frags = append(frags, spanFrag{
+				line:   f.Line,
+				start:  rawLineStart[f.Line] + raw.rawOfPlain[cellOffset(raw.plain, start)],
+				end:    rawLineStart[f.Line] + raw.rawOfPlain[cellOffset(raw.plain, end)],
+				cstart: start,
+				cend:   end,
+			})
+		}
+		if len(frags) == 0 {
 			continue
 		}
-		start, end, ok := findMatch(pm.plain, cursor, l.text)
-		if !ok {
-			continue
-		}
-		cursor = end
-		spans[i] = [2]int{start, end}
-		located[i] = true
-	}
-	// nextBound[i] = start of the next located explicit span after i.
-	nextBound := make([]int, len(links))
-	bound := len(pm.plain)
-	for i := len(links) - 1; i >= 0; i-- {
-		nextBound[i] = bound
-		if located[i] && !links[i].implicit {
-			bound = spans[i][0]
-		}
-	}
-	cursor = 0
-	for i, l := range links {
-		if located[i] || l.text == "" {
-			continue
-		}
-		start, end, ok := findMatch(pm.plain, cursor, l.text)
-		if !ok || start >= nextBound[i] {
-			continue
-		}
-		cursor = end
-		spans[i] = [2]int{start, end}
-		located[i] = true
-	}
-	for i, l := range links {
-		if !located[i] {
-			continue
-		}
-		frags := fragsFor(pm, spans[i][0], spans[i][1])
-		line, col := 0, 0
-		if len(frags) > 0 {
-			line, col = frags[0].line, frags[0].cstart
+		text := ""
+		if first := frags[0]; first.line >= 0 && first.line < len(plainLines) {
+			text = cellSlice(plainLines[first.line], first.cstart, first.cend)
 		}
 		out.links = append(out.links, docLink{
-			text:  l.text,
-			dest:  l.dest,
-			kind:  classifyDest(l.dest),
+			text:  text,
+			dest:  l.Destination,
+			kind:  classifyDest(l.Destination),
 			frags: frags,
-			line:  line,
-			col:   col,
+			line:  frags[0].line,
+			col:   frags[0].cstart,
 		})
 	}
 
-	// Locate anchor targets: heading texts, in document order.
-	hcursor := 0
-	for _, h := range headings {
-		if h.text == "" {
-			continue
+	// Anchor-only links: rendered without a hyperlink, so they are absent
+	// from the fork's map. Locate their text in source order.
+	if a != nil {
+		cursor := 0
+		for _, l := range a.explicit {
+			if l.text == "" || classifyDest(l.dest) != kindAnchor {
+				continue
+			}
+			start, end, ok := findMatch(pm.plain, cursor, l.text)
+			if !ok {
+				continue
+			}
+			cursor = end
+			frags := fragsFor(pm, start, end)
+			if len(frags) == 0 {
+				continue
+			}
+			out.links = append(out.links, docLink{
+				text:  l.text,
+				dest:  l.dest,
+				kind:  kindAnchor,
+				frags: frags,
+				line:  frags[0].line,
+				col:   frags[0].cstart,
+			})
 		}
-		pos, end, ok := findMatch(pm.plain, hcursor, h.text)
-		if !ok {
-			continue
+	}
+
+	// The fork's map is in document order; anchor links are merged in by
+	// their rendered position so the walk sees one document-wide order.
+	sort.SliceStable(out.links, func(i, j int) bool {
+		if out.links[i].line != out.links[j].line {
+			return out.links[i].line < out.links[j].line
 		}
-		hcursor = end
-		out.anchors[h.slug] = pm.lineOfPlain[pos]
+		return out.links[i].col < out.links[j].col
+	})
+
+	if a != nil {
+		hcursor := 0
+		for _, h := range a.headings {
+			text := h.renderText
+			if text == "" {
+				text = h.text
+			}
+			if text == "" {
+				continue
+			}
+			pos, end, ok := findMatch(pm.plain, hcursor, text)
+			if !ok {
+				continue
+			}
+			hcursor = end
+			out.anchors[h.slug] = pm.lineOfPlain[pos]
+		}
 	}
 	return out
+}
+
+// cellOffset returns the plain byte offset at the given cell column of a
+// plain-text line.
+func cellOffset(plain string, cell int) int {
+	if cell <= 0 {
+		return 0
+	}
+	col := 0
+	for i, r := range plain {
+		if col >= cell {
+			return i
+		}
+		w := runewidth.RuneWidth(r)
+		if col+w > cell {
+			return i
+		}
+		col += w
+	}
+	return len(plain)
+}
+
+// cellSlice returns the text between two cell columns of a plain line.
+func cellSlice(plain string, start, end int) string {
+	lo := cellOffset(plain, start)
+	hi := cellOffset(plain, end)
+	if lo > hi {
+		return ""
+	}
+	return plain[lo:hi]
 }
 
 // findMatch finds needle in plain starting at or after `from`, tolerating
@@ -476,106 +644,6 @@ func matchAt(plain string, s int, needle string) (int, bool) {
 
 func isSpaceByte(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
-}
-
-// matchSuffix reports whether the plain text at pos continues with
-// whitespace followed by the destination suffix glamour appended. The
-// suffix's rendered form depends on the destination: verbatim for most,
-// but a destination containing spaces is rendered URL-escaped and
-// root-prefixed ("/bible-books/Books%20of%20the%20Bible/Genesis.md").
-// The suffix may also be split by wrapping at any point. All candidate
-// forms are tried with a whitespace-tolerant match.
-func matchSuffix(plain string, pos int, dest string) (int, bool) {
-	i := pos
-	for i < len(plain) && (plain[i] == ' ' || plain[i] == '\t') {
-		i++
-	}
-	if i < len(plain) && plain[i] == '\n' {
-		i++
-		for i < len(plain) && (plain[i] == ' ' || plain[i] == '\t') {
-			i++
-		}
-	}
-	if i == pos {
-		return 0, false
-	}
-	for _, cand := range suffixCandidates(dest) {
-		if end, ok := matchSuffixForm(plain, i, cand); ok {
-			return end, true
-		}
-	}
-	return 0, false
-}
-
-// suffixCandidates lists the forms glamour may render a link
-// destination in when appending it after the link text.
-func suffixCandidates(dest string) []string {
-	cands := []string{dest}
-	if !strings.Contains(dest, "://") && !strings.HasPrefix(dest, "/") && !strings.HasPrefix(dest, "#") {
-		if esc := strings.ReplaceAll(dest, " ", "%20"); esc != dest {
-			cands = append(cands, esc, "/"+esc)
-		}
-	}
-	return cands
-}
-
-// matchSuffixForm matches cand at plain[i:]. A space in the candidate
-// matches any whitespace run (a wrap). Before any other character, a
-// whitespace run containing a newline may be skipped (a wrapped
-// suffix is split by a line break plus indentation, possibly mid-word
-// after a hyphen); a run of plain spaces alone ends the match.
-func matchSuffixForm(plain string, i int, cand string) (int, bool) {
-	j := 0
-	for j < len(cand) {
-		if cand[j] == ' ' {
-			if i >= len(plain) || !isSpaceByte(plain[i]) {
-				return 0, false
-			}
-			for i < len(plain) && isSpaceByte(plain[i]) {
-				i++
-			}
-			j++
-			continue
-		}
-		if i < len(plain) && isSpaceByte(plain[i]) {
-			k := i
-			hasNL := false
-			for k < len(plain) && isSpaceByte(plain[k]) {
-				if plain[k] == '\n' {
-					hasNL = true
-				}
-				k++
-			}
-			if hasNL {
-				i = k
-			}
-		}
-		if i >= len(plain) || plain[i] != cand[j] {
-			return 0, false
-		}
-		i++
-		j++
-	}
-	return i, true
-}
-
-// deleteRanges removes the given sorted raw byte ranges from s.
-func deleteRanges(s string, ranges [][2]int) string {
-	if len(ranges) == 0 {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	cur := 0
-	for _, r := range ranges {
-		if r[0] < cur {
-			continue
-		}
-		b.WriteString(s[cur:r[0]])
-		cur = r[1]
-	}
-	b.WriteString(s[cur:])
-	return b.String()
 }
 
 // fragsFor converts a plain byte range into per-line raw fragments.
