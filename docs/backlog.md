@@ -64,6 +64,10 @@ at the backlog item it belongs to.
   and which keys pan? Is the pan offset remembered per block? What
   does the overflow indicator look like? How do links inside a
   panned block behave?
+- **B12 (breadcrumb bar):** does it take a row from the viewport
+  or overlay it? Separator and level markers? Truncation when the
+  path is long — drop the highest levels first? Configurable
+  on/off? Hidden for files without headings?
 
 ## B1 — Table of contents
 
@@ -388,6 +392,34 @@ stored (a state file under the user's config/data directory);
 behaviour when the recorded document no longer exists or has
 changed on disk; whether quitting from the file browser also
 records state.
+
+## B12 — Breadcrumb bar: the header path of the visible text
+
+Status: proposed (Paulo, Dec 8, 2026).
+
+A one-line bar frozen at the top of the pager showing the
+breadcrumb of headers governing the visible text: the chain of
+headings (H1, then its H2, then its H3, …) under which the first
+visible line sits. Scrolling updates the bar — entering a new
+section replaces that level in the chain and drops the levels
+below it — so the reader always sees where in the document's
+hierarchy they are, even deep inside a long section whose heading
+has scrolled away.
+
+Working description: the bar shows the heading texts in hierarchy
+order with a separator between levels; text before the document's
+first heading shows an empty bar (or none); a path too long for
+the bar truncates from the left, keeping the deepest levels — the
+current section is the most informative end, the same principle as
+the status bar's link destination (design F2).
+
+To refine: whether the bar takes a row from the viewport or
+overlays it; the separator and whether levels carry markers or
+numbers; the truncation order when the path overflows (drop the
+highest levels first?); whether it is configurable (on/off, and
+the config key); behaviour for files without headings (code files:
+bar hidden?); the relation to B1's table of contents (the bar as
+the TOC's entry point — click or `t` on it?).
 
 ## Also noted (from the mdh plan; one line each, undescribed)
 
