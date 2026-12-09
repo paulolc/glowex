@@ -634,6 +634,40 @@ build from source reports `glowex version 1.4.1`; release tooling
 may still override the value via ldflags. No git tag is created
 before acceptance.
 
+## v1.5.0 — Mermaid diagrams via an external renderer (backlog B14)
+
+A fenced block tagged `mermaid` is rendered before glamour sees
+the document: glowex hands the block's source to an external
+mermaid-to-text command — figurehead, a Rust Mermaid-to-ASCII
+utility — and substitutes its Unicode output, wrapped in a plain
+fence so it displays as preformatted text. The substitution is a
+pre-render step at the glowex layer (`ui/mermaid.go`, called from
+`glamourRender`); the glamour fork is untouched, per the layering
+rule (process execution is a side effect, hence glowex's).
+
+The command is the `mermaid_renderer` config value (default
+`figurehead`, resolved on PATH; an absolute path may be given;
+empty disables rendering). It is invoked as
+`<renderer> convert --color never` with the diagram source on
+stdin and a 15-second timeout; colour is disabled so the output
+is plain text. A renderer that is missing, exits non-zero, or
+produces empty output leaves the source block exactly as it was.
+Rendered diagrams are cached by a hash of the renderer path and
+the diagram source, under the user's cache directory
+(`glow/glowex-mermaid`), so re-renders (resizes, reloads) do not
+re-run the renderer; a renderer upgrade at the same path does
+not invalidate the cache. Diagram width is whatever the renderer
+produces — preformatted blocks are not wrapped, so a wide diagram
+runs to the terminal's right edge like a wide code block (B9's
+territory). The CLI print path is unchanged: it prints the
+mermaid source.
+
+The release is glowex 1.5.0 (semantic versioning: a new
+capability is a MINOR bump). The source default of the `Version`
+variable in `main.go` is `1.5.0`, so a build from source reports
+`glowex version 1.5.0`; release tooling may still override the
+value via ldflags. No git tag is created before acceptance.
+
 ## Commands
 
 ```

@@ -67,10 +67,7 @@ at the backlog item it belongs to.
   current section's branch? Does the document column narrow or
   does the sidebar overlay? Clicking a heading jumps (anchor
   machinery)? Duplicate heading texts?
-- **B14 (Mermaid diagrams):** which existing mermaid-to-text
-  renderer, and is the command configurable? Cache by content
-  hash? Failure falls back to the source block? Over-wide output
-  vs the text column (B9)?
+- **B14 (Mermaid diagrams):** done in v1.5.0 — see the item.
 
 ## B1 — Table of contents
 
@@ -474,7 +471,7 @@ documents without headings.
 
 ## B14 — Render Mermaid diagrams via an external mermaid-to-text renderer
 
-Status: proposed (Paulo, Dec 8, 2026).
+Status: done (v1.5.0, Dec 8, 2026).
 
 Markdown documents carry Mermaid diagrams as fenced code blocks
 tagged `mermaid`; today they render as source text. glowex should
@@ -493,19 +490,17 @@ missing or fails leaves the source block as-is (today's
 behaviour), with at most a status note. Results are cached by
 diagram content hash.
 
-To refine: which existing mermaid-to-text renderer (the
-candidates are small standalone tools that read Mermaid source
-and print ASCII/Unicode art); whether the command is a config
-value (executable plus arguments) rather than a hard-coded
-choice; which layer runs the command — the layering rule puts
-process execution (a side effect on the machine) in glowex, not
-the glamour fork, and since the output is plain text the natural
-route is a pre-render substitution in glowex: replace each
-`mermaid` block with its rendered text before glamour sees the
-document, leaving the fork untouched; diagram width against the
-text column (over-wide output meets B9's question); the cache's
-location and lifetime; the CLI print path (source unchanged, or
-rendered output?).
+As built (v1.5.0): the renderer is figurehead 0.5.0 (Paulo's
+choice), invoked as `convert --color never` with the source on
+stdin; the command is the `mermaid_renderer` config value
+(default `figurehead` on PATH, an absolute path may be given,
+empty disables). The substitution is a pre-render step in glowex
+(`ui/mermaid.go`), the fork untouched. The cache is keyed by
+renderer path + diagram source under the user cache directory;
+a missing/failing renderer leaves the source block as-is. The
+CLI print path still prints the source. Remaining open: diagram
+width against the text column (over-wide output is B9's
+question).
 
 ## Also noted (from the mdh plan; one line each, undescribed)
 
