@@ -41,6 +41,22 @@ type Config struct {
 	// by main.
 	MermaidCacheDir string
 
+	// PanStep is the number of columns one horizontal pan moves
+	// the text area (design B9); values below 1 select the
+	// default of 8.
+	PanStep int
+
+	// PanIndicatorRight marks a line that continues past the
+	// right edge of the text area (design B9); the default is
+	// " >", and an explicitly empty value disables it.
+	PanIndicatorRight string
+
+	// PanIndicatorLeft marks a line whose content is cut at the
+	// left edge because the view is panned past the line's own
+	// leading blank cells (design B9); the default is "< ", and
+	// an explicitly empty value disables it.
+	PanIndicatorLeft string
+
 	// For debugging the UI
 	GlamourEnabled bool `env:"GLOW_ENABLE_GLAMOUR" envDefault:"true"`
 }

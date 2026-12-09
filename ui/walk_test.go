@@ -517,11 +517,14 @@ func TestPagerCodeLinesClipAtTerminalEdge(t *testing.T) {
 	}
 	common := &commonModel{
 		cfg: Config{
-			GlamourEnabled:  true,
-			GlamourStyle:    "dark",
-			GlamourMaxWidth: 80,
-			MaxIndent:       50,
-			ImplicitLinks:   true,
+			GlamourEnabled:    true,
+			GlamourStyle:      "dark",
+			GlamourMaxWidth:   80,
+			MaxIndent:         50,
+			ImplicitLinks:     true,
+			PanStep:           8,
+			PanIndicatorRight: " >",
+			PanIndicatorLeft:  "< ",
 		},
 		styles: newStyles(true),
 		width:  100,
@@ -535,31 +538,35 @@ func TestPagerCodeLinesClipAtTerminalEdge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Terminal is 100 wide, column 80, margin 10: no line may exceed
-	// 100 cells (an excess line wraps in the terminal and garbles the
-	// layout), and the long code line must reach the edge exactly —
-	// clipped at the terminal edge, not at the 80-col column.
-	maxW := 0
-	for _, ln := range strings.Split(b.content, "\n") {
-		w := runewidth.StringWidth(buildPlainMap(ln).plain)
-		if w > maxW {
-			maxW = w
-		}
-		if w > 100 {
-			t.Errorf("line exceeds terminal width: %d cells", w)
-		}
-	}
-	if maxW != 100 {
-		t.Errorf("widest line = %d cells, want 100 (code reaching the terminal edge)", maxW)
-	}
-	// The 85-cell code line passes the column edge (90) untouched:
-	// margin 10 + 85 = 95.
+	// Terminal is 100 wide, column 80, margin 10. Since B9 the
+	// canonical content is NOT clipped: both code lines keep their
+	// full extent (the 130-cell line runs past the terminal edge in
+	// the content), so the overflow stays reachable by panning and
+	// link fragments carry true extents. The 85-cell code line also
+	// passes the column edge (90) untouched: margin 10 + 85 = 95.
 	plain := buildPlainMap(b.content).plain
 	if !strings.Contains(plain, mid) {
 		t.Errorf("85-cell code line was clipped at the column; it must run past it")
 	}
-	if strings.Contains(plain, long) {
-		t.Errorf("130-cell code line was not clipped at the terminal edge")
+	if !strings.Contains(plain, long) {
+		t.Errorf("130-cell code line missing from the canonical content; B9 keeps full lines")
+	}
+	// What reaches the terminal is the display: the pan transform
+	// clips every line to the viewport width, and the overflowing
+	// code line carries the right overflow indicator at its edge.
+	m.onContentRendered(contentRenderedMsg{content: b.content, links: b.links, anchors: b.anchors, width: m.viewport.Width()})
+	disp := buildPlainMap(m.viewport.GetContent()).plain
+	for i, ln := range strings.Split(disp, "\n") {
+		if w := runewidth.StringWidth(ln); w > 100 {
+			t.Errorf("display line %d exceeds terminal width: %d cells", i, w)
+		}
+	}
+	di := findLine(strings.Split(disp, "\n"), strings.Repeat("x", 50))
+	if di < 0 {
+		t.Fatal("long code line not found in the display")
+	}
+	if got := strings.Split(disp, "\n")[di]; !strings.HasSuffix(got, " >") {
+		t.Errorf("overflowing code line does not end with the pan indicator: %q", got)
 	}
 }
 

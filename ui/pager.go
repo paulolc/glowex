@@ -12,7 +12,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/glamour/v2"
 	glamansi "charm.land/glamour/v2/ansi"
-	"charm.land/lipgloss/v2"
 	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/log"
 	"github.com/fsnotify/fsnotify"
@@ -59,6 +58,9 @@ type histEntry struct {
 	note string
 	yoff int
 	sel  int
+	// hoff is the stop's horizontal pan offset (design B9): the
+	// offset is per document and always remembered.
+	hoff int
 	// anchor marks a stop created by an anchor jump (design B6):
 	// arriving at one with no stored selection selects the first
 	// link at or after the stop's position.
@@ -90,6 +92,13 @@ type pagerModel struct {
 	anchors      map[string]int
 	selIdx       int // selected link index, -1 for none
 	cleanContent string
+
+	// Horizontal panning (design B9): hoff is the live pan
+	// offset in cells; maxLineWidth is the widest rendered
+	// line's plain width, from which the useful offset range
+	// derives.
+	hoff         int
+	maxLineWidth int
 
 	// Mouse text selection (v1.3.0): drag state, press tracking for
 	// telling a click from a drag, and for treating motion-bit
@@ -196,6 +205,8 @@ func (m *pagerModel) unload() {
 	m.links = nil
 	m.tsel = textSel{}
 	m.cleanContent = ""
+	m.hoff = 0
+	m.maxLineWidth = 0
 	m.pendingAnchor = ""
 	m.pendingRestore = nil
 	m.unwatchFile()
@@ -241,7 +252,7 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 		m.hist = m.hist[:0]
 		for _, stop := range sess.Stops {
 			m.hist = append(m.hist, histEntry{
-				path: stop.Path, note: stop.Note, yoff: stop.Yoff, sel: stop.Sel, anchor: stop.Anchor,
+				path: stop.Path, note: stop.Note, yoff: stop.Yoff, sel: stop.Sel, hoff: stop.Hoff, anchor: stop.Anchor,
 			})
 		}
 		m.histIdx = sess.Index
@@ -273,6 +284,15 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 	if m.selIdx >= len(m.links) {
 		m.selIdx = -1
 	}
+	// The horizontal offset (design B9): a restore applies the
+	// stop's remembered offset in the block below; a newly opened
+	// document starts unpanned; a reload or resize of the same
+	// document keeps the live offset, clamped to the new content.
+	m.maxLineWidth = widestLineWidth(msg.content)
+	if m.pendingRestore == nil && navigated {
+		m.hoff = 0
+	}
+	m.clampHoff()
 	m.refreshContent()
 
 	hadRestore := m.pendingRestore != nil
@@ -283,8 +303,20 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 		if pr.sel >= 0 && pr.sel < len(m.links) {
 			m.selIdx = pr.sel
 		}
+		m.hoff = pr.hoff
+		m.clampHoff()
 		if pr.anchor && m.selIdx < 0 {
+			// The arrival selection is a fresh selection act:
+			// pan to it if it falls outside the window.
 			m.selectFirstLinkAt(pr.yoff)
+			m.ensureSelectionVisibleX()
+		} else if m.selIdx >= 0 && !m.linkVisibleX(m.selIdx) {
+			// The remembered offset wins over a stored
+			// selection that no longer falls inside the
+			// horizontal window — the pair is consistent
+			// when captured, but a narrower terminal can
+			// part them.
+			m.selIdx = -1
 		}
 		m.refreshContent()
 		m.viewport.SetYOffset(pr.yoff)
@@ -313,7 +345,7 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 				if line != m.viewport.YOffset() {
 					m.captureCurrentEntry()
 					m.hist = append(m.hist[:m.histIdx+1], histEntry{
-						path: path, note: note, yoff: line, sel: -1, anchor: true,
+						path: path, note: note, yoff: line, sel: -1, hoff: m.hoff, anchor: true,
 					})
 					m.histIdx++
 					m.trimHistory()
@@ -361,6 +393,11 @@ func (m *pagerModel) refreshContent() {
 	if len(styled) > 0 {
 		s = applyFragStyles(s, styled)
 	}
+	// The pan transform is the last step: it shifts the styled
+	// content by the horizontal offset and clips it to the
+	// viewport (design B9). The status bar is painted separately
+	// and never shifts.
+	s = m.applyPan(s)
 	y := m.viewport.YOffset()
 	m.viewport.SetContent(s)
 	m.viewport.SetYOffset(y)
@@ -383,12 +420,14 @@ func (m *pagerModel) handleLinkClick(x, y int) (tea.Cmd, bool) {
 
 // linkAt returns the index of the link whose fragment covers the
 // screen cell (x, y), or -1. Screen row y maps to content line
-// y + viewport.YOffset() (the viewport starts at screen row 0); x is a
-// cell column in the rendered line, margin included.
+// y + viewport.YOffset() (the viewport starts at screen row 0); x is
+// a screen cell column, which the horizontal pan offset shifts
+// into the rendered line's cell column, margin included.
 func (m *pagerModel) linkAt(x, y int) int {
 	if y < 0 || y >= m.viewport.Height() {
 		return -1
 	}
+	x += m.hoff
 	line := m.viewport.YOffset() + y
 	for i, l := range m.links {
 		for _, f := range l.frags {
@@ -431,9 +470,12 @@ const (
 // scrolling.
 //
 // With no selection, down selects the first visible link and up the
-// last; left and right do nothing. Down or up with no further link in
-// that direction line-scrolls instead (the reading-flow falloff); left
-// or right with no link in that direction does nothing.
+// last; left and right pan the text area instead (design B9 — they
+// never select). Down or up with no further link in that direction
+// line-scrolls instead (the reading-flow falloff); left or right with
+// no link left on the selected link's line pans, on the same pattern.
+// A move that selects a link outside the horizontal window pans the
+// minimum amount that brings its fragment into view.
 func (m *pagerModel) moveLink(dir linkDir) bool {
 	if len(m.links) == 0 {
 		return false
@@ -444,12 +486,14 @@ func (m *pagerModel) moveLink(dir linkDir) bool {
 
 	sel := m.selIdx
 	if sel < 0 || sel >= len(m.links) || !visible(sel) {
-		// No live selection: down/up enter the page's links.
+		// No live selection: down/up enter the page's links;
+		// left/right pan (design B9).
 		switch dir {
 		case dirDown:
 			for j := range m.links {
 				if visible(j) {
 					m.selIdx = j
+					m.ensureSelectionVisibleX()
 					m.refreshContent()
 					return true
 				}
@@ -459,13 +503,15 @@ func (m *pagerModel) moveLink(dir linkDir) bool {
 			for j := len(m.links) - 1; j >= 0; j-- {
 				if visible(j) {
 					m.selIdx = j
+					m.ensureSelectionVisibleX()
 					m.refreshContent()
 					return true
 				}
 			}
 			return false
 		default:
-			return true // left/right with no selection: nothing
+			m.panStep(dir)
+			return true
 		}
 	}
 
@@ -505,6 +551,7 @@ func (m *pagerModel) moveLink(dir linkDir) bool {
 	}
 	if best >= 0 {
 		m.selIdx = best
+		m.ensureSelectionVisibleX()
 		m.refreshContent()
 		return true
 	}
@@ -515,6 +562,10 @@ func (m *pagerModel) moveLink(dir linkDir) bool {
 	case dirUp:
 		m.viewport.ScrollUp(1)
 		m.pruneSelection()
+	case dirLeft, dirRight:
+		// No link left on this line in that direction: the key
+		// falls through to a horizontal pan (design B9).
+		m.panStep(dir)
 	}
 	return true
 }
@@ -544,6 +595,7 @@ func (m *pagerModel) captureCurrentEntry() {
 			note:   m.renderedNote,
 			yoff:   m.viewport.YOffset(),
 			sel:    m.selIdx,
+			hoff:   m.hoff,
 			anchor: m.hist[m.histIdx].anchor,
 		}
 	}
@@ -606,7 +658,7 @@ func (m *pagerModel) jumpToAnchor(slug string) (tea.Cmd, bool) {
 	}
 	m.captureCurrentEntry()
 	m.hist = append(m.hist[:m.histIdx+1], histEntry{
-		path: m.renderedPath, note: m.renderedNote, yoff: line, sel: -1, anchor: true,
+		path: m.renderedPath, note: m.renderedNote, yoff: line, sel: -1, hoff: m.hoff, anchor: true,
 	})
 	m.histIdx++
 	m.trimHistory()
@@ -636,6 +688,8 @@ func (m *pagerModel) historyMove(dir int) (tea.Cmd, bool) {
 		if m.selIdx >= len(m.links) {
 			m.selIdx = -1
 		}
+		m.hoff = e.hoff
+		m.clampHoff()
 		if e.anchor && m.selIdx < 0 {
 			m.selectFirstLinkAt(e.yoff)
 		}
@@ -788,11 +842,17 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 			if m.moveLink(dirLeft) {
 				return m, nil
 			}
+			// No links at all: the key pans (design B9).
+			m.panStep(dirLeft)
+			return m, nil
 
 		case "right":
 			if m.moveLink(dirRight) {
 				return m, nil
 			}
+			// No links at all: the key pans (design B9).
+			m.panStep(dirRight)
+			return m, nil
 
 		case "enter":
 			if cmd, ok := m.followSelected(); ok {
@@ -851,6 +911,24 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 	case tea.MouseReleaseMsg:
 		if cmd, ok := m.releaseAt(msg.X, msg.Y); ok {
 			return m, cmd
+		}
+
+	// Shift+wheel pans the text area horizontally by one step
+	// per notch (design B9); a plain wheel falls through to the
+	// viewport, which scrolls vertically. Bubbletea reports the
+	// shift modifier on the wheel message (Mouse.Mod).
+	case tea.MouseWheelMsg:
+		if msg.Mod&tea.ModShift != 0 {
+			switch msg.Button {
+			case tea.MouseWheelRight, tea.MouseWheelDown:
+				m.panStep(dirRight)
+			case tea.MouseWheelLeft, tea.MouseWheelUp:
+				m.panStep(dirLeft)
+			}
+			if !m.tsel.dragging {
+				m.clearTextSelection()
+			}
+			return m, nil
 		}
 
 	// The file was changed on disk and we're reloading it
@@ -1120,28 +1198,19 @@ func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 		width = 0
 	}
 
-	// glowex: the centred column's margin, and the per-line clip budget.
-	// The margin centres the column: half the terminal's surplus over the
-	// column width, capped at the configured MaxIndent (default 50), so
-	// a very wide terminal does not push the text out to the middle of
-	// nowhere. Lines are hard-clipped so no line exceeds the terminal
-	// width: an over-long line would wrap in the terminal and destroy
-	// the layout (code blocks especially). Code lines are NOT clipped at
-	// the column width — they may run to the terminal's right edge, i.e.
-	// the budget is the viewport width minus the margin (and minus the
-	// line-number gutter when shown).
+	// glowex: the centred column's margin. The margin centres the
+	// column: half the terminal's surplus over the column width,
+	// capped at the configured MaxIndent (default 50), so a very
+	// wide terminal does not push the text out to the middle of
+	// nowhere. Lines are NOT clipped here (design B9): the
+	// canonical content keeps every line's full extent — code
+	// lines run past the terminal's right edge in it — and the
+	// pager's pan transform clips the shifted lines to the
+	// viewport at display time, so the overflow stays reachable
+	// by panning and link fragments carry their true extents.
 	margin := 0
 	if !isCode {
 		margin = centredIndent(m.viewport.Width(), width, int(m.common.cfg.MaxIndent)) //nolint:gosec
-	}
-	clip := func(s string) string { return s }
-	if vw := m.viewport.Width(); vw > 0 {
-		budget := vw - margin
-		if isCode || m.common.cfg.ShowLineNumbers {
-			budget -= lineNumberWidth
-		}
-		style := lipgloss.NewStyle().MaxWidth(max(0, budget))
-		clip = func(s string) string { return style.Render(s) }
 	}
 
 	styleOpt := utils.GlamourStyle(m.common.cfg.GlamourStyle, isCode)
@@ -1246,7 +1315,7 @@ func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 		if isCode || m.common.cfg.ShowLineNumbers {
 			content.WriteString(m.common.styles.lineNumberStyle(fmt.Sprintf("%"+fmt.Sprint(lineNumberWidth)+"d", i+1)))
 		}
-		content.WriteString(clip(s))
+		content.WriteString(s)
 
 		// don't add an artificial newline after the last split
 		if i+1 < len(lines) {

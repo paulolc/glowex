@@ -48,7 +48,8 @@ func (s textSel) ordered() (start, end textPoint) {
 }
 
 // screenToContent maps a screen cell to a content position, clamped
-// to the document. Screen row y shows content line y+YOffset.
+// to the document. Screen row y shows content line y + YOffset;
+// screen column x shows content column x + hoff (design B9).
 func (m *pagerModel) screenToContent(x, y int) textPoint {
 	line := y + m.viewport.YOffset()
 	if line < 0 {
@@ -60,7 +61,7 @@ func (m *pagerModel) screenToContent(x, y int) textPoint {
 	if x < 0 {
 		x = 0
 	}
-	return textPoint{line: line, col: x}
+	return textPoint{line: line, col: x + m.hoff}
 }
 
 // pressAt records a left-button press at screen cell (x, y): the

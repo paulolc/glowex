@@ -19,6 +19,7 @@ type sessionStop struct {
 	Note   string `json:"note"`
 	Yoff   int    `json:"yoff"`
 	Sel    int    `json:"sel"`
+	Hoff   int    `json:"hoff,omitempty"`
 	Anchor bool   `json:"anchor,omitempty"`
 }
 
@@ -89,7 +90,7 @@ func (m *pagerModel) saveSession() {
 	s := sessionState{Version: sessionVersion, Index: m.histIdx}
 	for _, e := range m.hist {
 		s.Stops = append(s.Stops, sessionStop{
-			Path: e.path, Note: e.note, Yoff: e.yoff, Sel: e.sel, Anchor: e.anchor,
+			Path: e.path, Note: e.note, Yoff: e.yoff, Sel: e.sel, Hoff: e.hoff, Anchor: e.anchor,
 		})
 	}
 	data, err := json.Marshal(s)

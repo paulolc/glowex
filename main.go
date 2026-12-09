@@ -47,6 +47,9 @@ var (
 	historySize      int
 	resume           bool
 	mermaidRenderer  string
+	panStep          int
+	panIndicatorR    string
+	panIndicatorL    string
 	showAllFiles     bool
 	showLineNumbers  bool
 	preserveNewLines bool
@@ -180,6 +183,9 @@ func validateOptions(cmd *cobra.Command) error {
 	historySize = viper.GetInt("history_size")
 	resume = viper.GetBool("resume")
 	mermaidRenderer = viper.GetString("mermaid_renderer")
+	panStep = viper.GetInt("pan_step")
+	panIndicatorR = viper.GetString("pan_indicator_right")
+	panIndicatorL = viper.GetString("pan_indicator_left")
 	mouse = viper.GetBool("mouse")
 	pager = viper.GetBool("pager")
 	tui = viper.GetBool("tui")
@@ -409,6 +415,9 @@ func runTUI(path string, content string) error {
 		cfg.MermaidCacheDir = filepath.Join(cacheBase, "glow", "glowex-mermaid")
 	}
 	cfg.MermaidRenderer = mermaidRenderer
+	cfg.PanStep = panStep
+	cfg.PanIndicatorRight = panIndicatorR
+	cfg.PanIndicatorLeft = panIndicatorL
 	cfg.EnableMouse = mouse
 	cfg.PreserveNewLines = preserveNewLines
 
@@ -485,6 +494,9 @@ func init() {
 	viper.SetDefault("history_size", 100)
 	viper.SetDefault("resume", true)
 	viper.SetDefault("mermaid_renderer", "figurehead")
+	viper.SetDefault("pan_step", 8)
+	viper.SetDefault("pan_indicator_right", " >")
+	viper.SetDefault("pan_indicator_left", "< ")
 
 	rootCmd.AddCommand(configCmd, manCmd)
 }

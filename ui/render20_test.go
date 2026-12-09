@@ -13,10 +13,13 @@ func renderPlain(t *testing.T, src string) linkBuild {
 	t.Helper()
 	common := &commonModel{
 		cfg: Config{
-			GlamourEnabled:  true,
-			GlamourStyle:    "dark",
-			GlamourMaxWidth: 80,
-			MaxIndent:       50,
+			GlamourEnabled:    true,
+			GlamourStyle:      "dark",
+			GlamourMaxWidth:   80,
+			MaxIndent:         50,
+			PanStep:           8,
+			PanIndicatorRight: " >",
+			PanIndicatorLeft:  "< ",
 		},
 		styles: newStyles(true),
 		width:  100,
