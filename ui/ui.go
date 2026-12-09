@@ -210,10 +210,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "esc":
-			if m.state == stateShowDocument || m.stash.viewState == stashStateLoadingDocument {
+			if m.stash.viewState == stashStateLoadingDocument {
 				batch := m.unloadDocument()
 				return m, tea.Batch(batch...)
 			}
+			// In the document view Esc belongs to the pager: it is
+			// history Previous there, and the pager asks to return
+			// to the listing via exitPagerMsg at the oldest stop
+			// (design B6). Fall through to the pager routing below.
 		case "r":
 			var cmd tea.Cmd
 			if m.state == stateShowStash {
