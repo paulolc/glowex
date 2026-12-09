@@ -845,6 +845,82 @@ the version was named by Paulo). The source default of the
 `Version` variable in `main.go` is `1.7.0`. No git tag is
 created before acceptance.
 
+## v1.8.0 — Web pages in the pager (backlog B3)
+
+Following an http(s) link loads the target into the pager
+instead of handing it to the OS opener, reversing the F1 rule
+for http(s) only: mailto and every other scheme keep the
+opener, and the CLI print path gained no URL input. The
+refinement was a grill-with-docs round with Paulo on Dec 9,
+2026 — every recommendation accepted except caching, which is
+Paulo's own ruling below. The machinery lives in `ui/web.go`;
+the pager carries a remote document's base URL in
+`pagerModel.remoteBase`.
+
+The fetch is glowex's own: a plain GET — no cookies, no auth
+headers — with a 15-second client timeout, a 5 MiB response
+cap, and a `glowex/<version>` User-Agent. Redirects are
+followed (the client's default limit), and the document's
+identity is the final URL after them: it is the stop's path in
+history and the session state, and the note in the status bar.
+An HTTP error status is a failed fetch. Classification is by
+content type first (`text/html` converts; `text/markdown` and
+`text/plain` render directly), falling back to the path
+extension when the type is absent or generic; nothing is
+sniffed beyond that.
+
+HTML is converted by the external command named by the
+`html_converter` config value, in B14's invocation shape: the
+final URL as argument, the HTML on stdin, Markdown on stdout,
+15 seconds. An empty value disables HTML loading only — the
+URL returns to the OS opener — while Markdown targets still
+load. A missing, failing or empty converter, a failed fetch,
+or an over-cap response produces a status-bar message and no
+navigation; there is no raw-HTML fallback.
+
+Inside a remote document, relative destinations resolve
+against the base URL at follow time (`net/url`
+ResolveReference); the converted source is never rewritten. A
+destination that cannot resolve against the base is inert —
+`file:` URLs report that they cannot be opened from a remote
+document — and no destination in a remote document can reach
+the local filesystem: a root-relative path resolves against
+the remote host, never the disk. Implicit links do not apply
+(they are filesystem-rooted); reference-definition links do.
+The file watcher never arms for a remote document, reload
+(`r`) re-fetches and re-converts, and the editor refuses one.
+
+The cache holds the resulting Markdown, keyed by the final
+URL (Paulo's ruling, replacing the in-memory recommendation).
+By default it is on disk in a wget-style layout —
+`<web_cache_dir>/<host>/<path>` — where a directory URL takes
+an `index` leaf, a query becomes a sanitised `@` suffix
+(truncated, plus a short hash of the full query), the leaf
+carries `.md` unless it already ends in one, and every segment
+is sanitised so no URL can escape the cache root.
+`web_cache: memory` keeps entries in memory only. Loads are
+cache-first — history restores and session resumes included —
+and reload bypasses and refreshes the entry. Remote stops
+survive `loadSession`'s existence filter and drop only when
+neither cache nor fetch yields the document: at resume the
+pager falls to the next candidate stop, and a failed history
+restore drops the stop and stays put.
+
+Tests: `ui/web_test.go` (redirect identity, classification,
+fetch limits and HTTP errors, the converter contract and its
+failures, the no-converter opener fallback, the User-Agent,
+the disk layout with server hit counts, memory mode writing
+nothing, reload refresh, cache-path escape, follows from local
+and remote documents, relative and root-relative resolution,
+the inert `file:` link, failure without navigation, the
+history-restore drop, session survival with cache restore
+while the server is down, and the resume fall-to-next).
+
+The release is glowex 1.8.0 (a new capability is a MINOR bump;
+the version was named by Paulo). The source default of the
+`Version` variable in `main.go` is `1.8.0`. No git tag is
+created before acceptance.
+
 ## Commands
 
 ```

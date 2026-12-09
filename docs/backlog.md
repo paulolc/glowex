@@ -26,12 +26,6 @@ at the backlog item it belongs to.
   unfolded)? Is fold state remembered per document and carried in
   history entries? Does an anchor jump into a folded section
   auto-unfold it?
-- **B3 (HTML links via converter):** which converter, and its
-  invocation contract (HTML on stdin, Markdown on stdout? a
-  base-URL flag)? Who resolves relative links — the converter or
-  glowex? Caching — none, in-memory, or on disk? Redirect policy?
-  Are private/authenticated URLs in scope? Does the CLI print
-  path also gain URL input?
 - **B7 (form widgets), family-wide:** source syntax — native
   Markdown where it exists, HTML forms, a glowex convention, or a
   mix? State — presentational only, in-memory, persisted per
@@ -59,11 +53,9 @@ at the backlog item it belongs to.
   current section's branch? Does the document column narrow or
   does the sidebar overlay? Clicking a heading jumps (anchor
   machinery)? Duplicate heading texts?
-- **B15 (in-page search):** dialog form — bottom input line or
-  overlay? Incremental search while typing, or on Enter? Keys
-  for next/previous (`n`/`N`)? Case rule — exact, insensitive,
-  or smart-case? Does the search persist across documents?
-  Wrap-around at the ends? Do jumps join the history?
+- **B15 (in-page search):** interaction with the link walk and
+  the text selection — does starting a search clear a
+  selection? Does following a link keep the highlights?
 - **B16 (Save As):** the key (Ctrl+S is eaten by terminal flow
   control on many terminals — a plain key?)? Dialog form — one
   input with a form toggle, or two steps? Default file names
@@ -112,47 +104,6 @@ to toggle?); the default state on open (presumably all unfolded);
 whether fold state is remembered per document and carried in the
 history entries; interaction with anchor jumps into a folded
 section (auto-unfold?).
-
-### B3 — http/s links: load web pages in the pager, HTML converted to Markdown
-
-Status: proposed (revised Dec 9, 2026: previously scoped to online
-Markdown files only; Paulo widened it to HTML pages converted by
-an external converter).
-
-Following an http(s) link loads and renders the target in the
-pager, instead of handing the URL to the OS opener. This reverses
-the current F1 rule (http(s)/mailto are never fetched; Enter hands
-them to the OS opener) for http(s). Working description: the fetch
-is a plain GET with a timeout and a size cap. A Markdown target
-(by extension or content type) renders directly. An HTML target
-is converted to Markdown by an external command-line HTML-to-
-Markdown converter (like web2md), and the converted Markdown goes
-through the ordinary rendering pipeline, so the page gets
-glowex's sections, links, walk and history like any local
-document. This follows B14's pattern: an external process does
-the conversion, glowex owns the result; a config value names the
-converter command, and an empty value disables HTML loading
-(Markdown targets still load). Relative links in the converted
-Markdown resolve against the page's URL, so a remote document's
-own links keep working, and following one of them to another HTML
-page converts that page the same way; history spans local and
-remote documents uniformly, and back returns across the boundary.
-A failed fetch, a failed or missing converter, or an over-size
-response produces a status-bar message and no navigation — there
-is no raw-HTML fallback, since glowex renders Markdown only.
-mailto is unchanged. Nothing but the document itself is fetched
-by glowex — no images or other subresources.
-
-To refine: the converter and its invocation contract (HTML on
-stdin and Markdown on stdout? file arguments? does it take the
-page URL, so it can absolutise relative links itself — or does
-glowex resolve them against the base URL after conversion?);
-caching (none, in-memory per session, on disk keyed by URL, like
-the mermaid cache?); redirect policy; whether
-private/authenticated URLs are in scope (a plain GET carries no
-cookies); whether the CLI print path also gains URL input; what
-a remote document's identity is in history and the session state
-(the URL as its path?).
 
 ### B7 — Form widgets
 
@@ -338,7 +289,8 @@ documents without headings.
 
 ### B15 — In-page search (`/`)
 
-Status: proposed (Paulo, Dec 9, 2026).
+Status: proposed (Paulo, Dec 9, 2026; questions settled the
+same day, Paulo accepting Ada's recommendations).
 
 Pressing `/` opens a dialog to input a search string; confirming
 it searches the open document, highlights every occurrence in
@@ -359,21 +311,23 @@ current occurrence and scroll it into view; the status bar
 shows the position (`3/17`) and the search string. A search with
 no occurrences reports so in the status bar and changes nothing.
 
-To refine: the dialog's form (bottom line vs overlay) and
-whether search is incremental while typing or only on Enter;
-the next/previous keys (`n`/`N` are the convention — do they
-work only right after a search, or whenever a search is
-active?); case sensitivity (exact, case-insensitive, or
-smart-case: insensitive unless the string contains an
-uppercase letter); wrap-around at the first/last occurrence
-(wrap with a notice, or stop?); whether the search persists
-when another document is opened (and its occurrences recomputed
-there); whether search jumps are history stops (presumably
-not — they are within-page movement — but Esc is currently
-history Previous, so the dialog's modal keys need care);
-interaction with the link walk and the text selection (does
-starting a search clear a selection? does following a link
-keep the highlights?).
+Settled (Paulo, Dec 9, 2026): the dialog is the bottom input
+line. Search is incremental — occurrences highlight as the
+string is typed; Enter confirms and moves to the nearest
+occurrence at or after the current view, and Esc from the input
+cancels and restores the pre-search state. Next/previous are
+`n`/`N`, live for as long as a search is active; Esc with an
+active search clears the search first, before it can mean
+history Previous (the standing dismiss-first pattern). Case is
+smart-case: insensitive unless the string contains an uppercase
+letter. Movement wraps around at the first/last occurrence,
+with a status notice when it wraps. Highlights are
+per-document; the search string is remembered for the session
+and pre-fills the next `/`. Search jumps are not history stops.
+
+To refine: interaction with the link walk and the text
+selection (does starting a search clear a selection? does
+following a link keep the highlights?).
 
 ### B16 — Save As: save the page as source Markdown or rendered text
 
@@ -466,6 +420,84 @@ resolve them, not trust the path text).
 - `mdhed`, a link-aware editor with link discovery and preview.
 
 ## Already implemented
+
+### B3 — http/s links: load web pages in the pager, HTML converted to Markdown
+
+Status: done (v1.8.0, Dec 9, 2026).
+
+Following an http(s) link loads and renders the target in the
+pager, instead of handing the URL to the OS opener — reversing
+the F1 rule for http(s) (mailto is unchanged, and the CLI print
+path gained no URL input). Nothing but the document itself is
+fetched — no images or other subresources.
+
+Settled in refinement (Paulo, Dec 9, 2026; grill-with-docs —
+all recommendations accepted except Q3, which is Paulo's own
+ruling):
+
+- **Converter contract (Q1):** glowex fetches the page itself,
+  then runs the command named by `html_converter` with the
+  page's final URL as its argument and the HTML on stdin;
+  converted Markdown comes back on stdout. A 15-second converter
+  timeout; a missing, failing or timing-out converter produces
+  a status-bar message and no navigation. There is no raw-HTML
+  fallback.
+- **Relative links (Q2):** resolved by glowex at follow time
+  against the remote document's base URL (its final URL after
+  redirects). The converted source is never rewritten.
+- **Caching (Q3, Paulo's ruling):** the cache holds the
+  converted Markdown (HTML targets) or the fetched Markdown
+  (Markdown targets), keyed by the final URL. Default is on
+  disk in a wget-style `<site>/<path>` layout under the web
+  cache directory (`web_cache_dir`, set by main to
+  `glow/web-cache` under the user's cache directory); `web_cache:
+  memory` selects memory-only. Loads are cache-first; reload
+  (`r`) bypasses the cache and refreshes the entry. Leaf
+  naming, as implemented: a directory URL takes an `index` leaf;
+  a query string becomes a sanitised `@` suffix on the leaf
+  (truncated, with a short hash of the full query); the leaf
+  carries `.md` unless it already ends in one; every segment is
+  sanitised, so no URL can make a cache path escape the root.
+- **Redirects (Q4):** followed (the HTTP client's default
+  limit); the document's identity and base URL are the final
+  URL.
+- **Authentication (Q5):** out of scope — a plain GET, no
+  cookies, no auth headers. A login-walled page fails or yields
+  its login page; failures surface as status messages.
+- **Identity (Q7):** the final URL is the document's path in
+  history stops and the session state, and its note in the
+  status bar. Session resume loads a remote stop cache-first,
+  else fetches; the stop drops only when neither yields the
+  document — at resume the pager falls to the next candidate
+  stop, and a failed history restore drops the stop and stays
+  put.
+- **Fetch limits (Q8):** 15-second fetch timeout, 5 MiB
+  response cap, a `glowex/<version>` User-Agent. Over the cap
+  or out of time: status message, no navigation. An HTTP error
+  status is a failed fetch (settled at implementation).
+- **Classification (Q9):** content type first (`text/html` →
+  convert; `text/markdown`/`text/plain` → render directly);
+  an absent or generic type falls back to the path extension
+  (`.md`/`.markdown` direct, anything else HTML). No further
+  sniffing.
+- **Local links from remote documents (Q10):** inert. A
+  destination that is not http(s), not a same-document anchor,
+  and not resolvable against the remote base opens nothing —
+  `file:` URLs report that they cannot be opened from a remote
+  document, and no destination in a remote document can reach
+  the local filesystem (a root-relative path resolves against
+  the remote host, never the disk).
+- **Reload (Q11):** `r` on a remote document re-fetches and
+  re-converts it, bypassing and refreshing the cache.
+- **Off switch (Q12):** an empty `html_converter` disables
+  HTML loading only (those links return to the OS opener);
+  Markdown targets still load.
+
+Also settled at implementation: implicit links do not apply to
+remote documents (they are filesystem-rooted), while
+reference-definition links do; the file watcher never arms for
+a remote document; a remote document cannot be opened in the
+editor.
 
 ### B4 — Indented sections
 

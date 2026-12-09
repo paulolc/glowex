@@ -103,11 +103,11 @@ func TestWebClassification(t *testing.T) {
 		contentType, url string
 		want             webTargetKind
 	}{
-		{"text/html; charset=utf-8", "http://h/x.md", webHTML},   // type wins over extension
-		{"application/xhtml+xml", "http://h/x", webHTML},         // XHTML converts
-		{"text/markdown", "http://h/x.html", webMarkdown},        // type wins
-		{"text/x-markdown", "http://h/x", webMarkdown},           // type wins
-		{"text/plain", "http://h/x.html", webMarkdown},           // type wins
+		{"text/html; charset=utf-8", "http://h/x.md", webHTML},           // type wins over extension
+		{"application/xhtml+xml", "http://h/x", webHTML},                 // XHTML converts
+		{"text/markdown", "http://h/x.html", webMarkdown},                // type wins
+		{"text/x-markdown", "http://h/x", webMarkdown},                   // type wins
+		{"text/plain", "http://h/x.html", webMarkdown},                   // type wins
 		{"application/octet-stream", "http://h/x.md", webMarkdown},       // generic: extension
 		{"application/octet-stream", "http://h/x.markdown", webMarkdown}, // generic: extension
 		{"application/octet-stream", "http://h/x.html", webHTML},         // generic: extension
