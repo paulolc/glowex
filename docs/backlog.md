@@ -34,11 +34,12 @@ at the backlog item it belongs to.
   definition only (mdh rule) or anywhere? How do definition lines
   render (`→ Label`, dimmed, hidden)? Duplicate labels? Is a
   missing destination styled as broken?
-- **B6 (anchor history):** the item as a whole is an open item
-  requiring discussion before design. Within it: should an anchor
-  stop select the first link at/after the destination heading?
-  Do repeated follows of the same anchor create repeated stops?
-  Is a jump to the heading already in view a stop at all?
+- **B6 (anchor history):** mostly settled in discussion (Paulo,
+  Dec 8, 2026): an anchor stop does select the first link at/after
+  the destination heading; a jump always scrolls the anchor to the
+  top of the page; the history cap is a config value, not a
+  constant. One question remains open: do repeated follows of the
+  same anchor create repeated stops, or collapse?
 - **B7 (form widgets), family-wide:** source syntax — native
   Markdown where it exists, HTML forms, a glowex convention, or a
   mix? State — presentational only, in-memory, persisted per
@@ -174,8 +175,8 @@ missing destination is styled as broken.
 
 ## B6 — History (previous/next) covers intra-page anchor jumps
 
-Status: open item — requires further discussion (Paulo, Dec 1, 2026)
-before any design or implementation.
+Status: in discussion — mostly settled (Paulo, Dec 8, 2026); one
+question remains (repeated follows, below).
 
 Extend link navigation history so that anchor navigation is a
 first-class part of the previous/next (shift+← / shift+→) sequence,
@@ -194,18 +195,28 @@ push), but the anchor case is not treated uniformly:
 - The design's history cap of 100 entries is not enforced anywhere;
   anchor stops multiply entries, so the cap starts to matter.
 
+Settled in discussion (Paulo, Dec 8, 2026):
+
+- An anchor stop, arrived at via previous/next, selects the first
+  link at or after the destination heading (page-local, the rule
+  the walk uses when it enters a page).
+- An anchor jump always scrolls the page so the anchor heading is
+  at the top. A jump therefore creates a stop whenever it moves
+  the view; the only no-op is a jump to the anchor already at the
+  top, which creates none.
+- The history cap is configurable (a config value; 100 remains
+  the default), applied to the combined file+anchor sequence,
+  dropping the oldest entries.
+
 Working description of the finished behaviour: every anchor jump —
 in-document or cross-file — is its own history stop storing path,
 scroll offset, and selection, exactly like a file navigation;
 previous/next steps through file and anchor stops in the order they
 happened, restoring position (and selection, where one is stored)
-at each; the 100-entry cap applies to the combined sequence.
+at each; the configurable cap applies to the combined sequence.
 
-To refine: whether an anchor stop should select the first link at
-or after the destination heading on arrival; whether repeated
-follows of the same anchor create repeated stops or collapse;
-whether following an anchor to the heading already in view is a
-stop at all.
+Still to refine: whether repeated follows of the same anchor
+create repeated stops or collapse into one.
 
 ## B7 — Form widgets
 
@@ -354,6 +365,26 @@ paragraphs admit a heuristic match, tables, code blocks, and
 headings degrade or fail. Needs its own design — gesture
 confirmation per terminal, mapping rules, failure behaviour —
 before any implementation.
+
+## B11 — Resume where the previous session left off
+
+Status: proposed (Paulo, Dec 8, 2026).
+
+Starting glowex with no file argument currently opens the file
+browser. Instead, it should reopen the previous session where it
+left off — controlled by a config switch that chooses between
+resuming and opening the file browser (the current behaviour).
+A file argument on the command line is unaffected: it opens the
+named file, as today.
+
+To refine: how much state persists — the current document and
+scroll position only, or the whole history stack (which would let
+previous/next work across a restart, and ties into B6's stop
+model); whether the selection is restored; where the state is
+stored (a state file under the user's config/data directory);
+behaviour when the recorded document no longer exists or has
+changed on disk; whether quitting from the file browser also
+records state.
 
 ## Also noted (from the mdh plan; one line each, undescribed)
 
