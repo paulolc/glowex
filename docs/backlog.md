@@ -382,7 +382,7 @@ before any implementation.
 
 ## B11 — Resume where the previous session left off
 
-Status: proposed (Paulo, Dec 8, 2026).
+Status: done (v1.4.1, Dec 8, 2026).
 
 Starting glowex with no file argument currently opens the file
 browser. Instead, it should reopen the previous session where it
@@ -396,14 +396,18 @@ every stop (path, scroll offset, selection, anchor mark) plus the
 reader's position within it — so previous/next and Esc keep
 working across a restart, on B6's stop model.
 
-To refine: whether the current selection is restored as part of
-the current stop (it is a stop field, so presumably yes); where
-the state is stored (a state file under the user's config/data
-directory); behaviour when a recorded document no longer exists
-or has changed on disk (skip the stop? fall back to the browser?);
-whether quitting from the file browser also records state; when
-the state is written (on every navigation, or only on exit —
-a crash argues for on navigation).
+As built (v1.4.1): the state is a JSON file
+(`glowex-state.json`) beside the config file, written on every
+navigation and when the pager unloads to the listing, capturing
+the current stop's live offset and selection at write time (a
+scroll with no following navigation is captured by the next
+navigation or the unload, not on its own). The config switch is
+`resume` (default on; off restores the browser start). A stop
+whose file no longer exists is dropped at load; the position
+falls back to the nearest surviving stop at or before it, and to
+the file browser when nothing survives. A document changed on
+disk is simply re-read and re-rendered, its stops keeping their
+recorded offsets.
 
 ## B12 — Breadcrumb bar: the header path of the visible text
 

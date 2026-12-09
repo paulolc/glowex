@@ -600,6 +600,40 @@ variable in `main.go` is `1.4.0`, so a build from source reports
 `glowex version 1.4.0`; release tooling may still override the
 value via ldflags. No git tag is created before acceptance.
 
+## v1.4.1 — resume the previous session (backlog B11)
+
+Starting glowex with no file argument reopens the previous
+session where it left off, when the `resume` config switch is on
+(the default; `resume: false` restores the file-browser start). A
+file argument is unaffected, and piped content is unaffected.
+
+The full history stack persists: every stop (path, note, scroll
+offset, selection, anchor mark) plus the position within it, in a
+JSON state file (`glowex-state.json`) beside the config file.
+The pager writes it on every navigation — after each render that
+settles a navigation, on same-page history moves and anchor
+jumps, and when the pager unloads back to the listing — capturing
+the live offset and selection of the current stop at write time,
+so a crash loses nothing past the last navigation. Scrolling
+without navigating is not separately recorded; the next
+navigation captures it.
+
+On a resume start the top-level model opens the saved current
+stop's document and the pager adopts the saved stack on its first
+render, restoring the current stop through the B6 restore path
+(offset, stored selection, or the anchor-arrival selection).
+Stops whose files no longer exist are dropped when the state is
+loaded; the position falls back to the nearest surviving stop at
+or before it, and if nothing survives the start falls back to
+the file browser. Adoption is capped by `history_size` like any
+other stack.
+
+The release is glowex 1.4.1, as numbered by Paulo. The source
+default of the `Version` variable in `main.go` is `1.4.1`, so a
+build from source reports `glowex version 1.4.1`; release tooling
+may still override the value via ldflags. No git tag is created
+before acceptance.
+
 ## Commands
 
 ```
