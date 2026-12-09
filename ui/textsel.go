@@ -69,6 +69,13 @@ func (m *pagerModel) screenToContent(x, y int) textPoint {
 // Nothing is followed yet — a press becomes a click (follow) or a
 // drag (select) only when its motion and release are known.
 func (m *pagerModel) pressAt(x, y int) {
+	// A press the table-of-contents panel claims (design B1)
+	// never starts a text selection.
+	if m.tocPressAt(x, y) {
+		m.tsel.pressSet = false
+		m.tsel.dragging = false
+		return
+	}
 	had := m.tsel.active
 	m.tsel.pressSet = true
 	m.tsel.pressX, m.tsel.pressY = x, y
@@ -88,6 +95,11 @@ func (m *pagerModel) pressAt(x, y int) {
 // first or last viewport row the view scrolls one line per event
 // and the drag end follows the edge.
 func (m *pagerModel) dragTo(x, y int) {
+	// Motion during a press the table-of-contents panel claimed
+	// (design B1) is not a text drag.
+	if m.tocPress != tocPressNone {
+		return
+	}
 	if !m.tsel.pressSet {
 		m.pressAt(x, y)
 		return
@@ -101,6 +113,7 @@ func (m *pagerModel) dragTo(x, y int) {
 		if m.selIdx >= 0 {
 			m.selIdx = -1 // the text selection supersedes the walk's
 		}
+		m.tocSel = -1 // and the panel selection's (design B1)
 	}
 	if y <= 0 && m.viewport.YOffset() > 0 {
 		m.viewport.SetYOffset(m.viewport.YOffset() - 1)
@@ -112,6 +125,9 @@ func (m *pagerModel) dragTo(x, y int) {
 	}
 	m.tsel.end = m.screenToContent(x, y)
 	m.refreshContent()
+	// A drag auto-scroll anchors the panel like any scroll
+	// (design B1).
+	m.syncTocPanel()
 }
 
 // releaseAt completes a press at screen cell (x, y). A drag leaves
@@ -122,6 +138,12 @@ func (m *pagerModel) dragTo(x, y int) {
 // on a different cell with no motion events in between completes
 // as a selection spanning the two cells, and likewise copies.
 func (m *pagerModel) releaseAt(x, y int) (tea.Cmd, bool) {
+	// A press the table-of-contents panel claimed completes
+	// there (design B1): the strip expands, an entry follows,
+	// a text click in overlay mode dismisses.
+	if m.tocPress != tocPressNone {
+		return m.tocReleaseAt(x, y)
+	}
 	if !m.tsel.pressSet {
 		return nil, false
 	}
@@ -140,6 +162,7 @@ func (m *pagerModel) releaseAt(x, y int) (tea.Cmd, bool) {
 		if m.selIdx >= 0 {
 			m.selIdx = -1
 		}
+		m.tocSel = -1
 		m.tsel.end = m.screenToContent(x, y)
 		m.refreshContent()
 		return m.copySelection(), true

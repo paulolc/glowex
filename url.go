@@ -84,3 +84,12 @@ func isURL(path string) bool {
 	_, err := url.ParseRequestURI(path)
 	return err == nil && strings.Contains(path, "://")
 }
+
+// isHTTPURL reports whether path is an http or https URL with a
+// host — the form a URL argument to the pager takes (design B3,
+// v1.9.0). The pager's own remote check lives in the ui package;
+// this one only routes the command line.
+func isHTTPURL(path string) bool {
+	u, err := url.Parse(path)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}

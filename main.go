@@ -52,6 +52,7 @@ var (
 	panStep          int
 	panIndicatorR    string
 	panIndicatorL    string
+	tocMinMargin     int
 	showAllFiles     bool
 	showLineNumbers  bool
 	preserveNewLines bool
@@ -190,6 +191,7 @@ func validateOptions(cmd *cobra.Command) error {
 	panStep = viper.GetInt("pan_step")
 	panIndicatorR = viper.GetString("pan_indicator_right")
 	panIndicatorL = viper.GetString("pan_indicator_left")
+	tocMinMargin = viper.GetInt("toc_min_margin")
 	mouse = viper.GetBool("mouse")
 	pager = viper.GetBool("pager")
 	tui = viper.GetBool("tui")
@@ -262,6 +264,20 @@ func execute(cmd *cobra.Command, args []string) error {
 
 	// TUI with possible dir argument
 	case 1:
+		// glowex: an http(s) URL argument opens the pager on that
+		// URL (design B3, v1.9.0), loaded exactly as a clicked
+		// external link is. A URL is never printed: when the
+		// invocation would print (a pager requested, or either
+		// stream is not a terminal) the command fails without
+		// fetching anything — the print path's exclusion of URL
+		// input stands.
+		if isHTTPURL(args[0]) {
+			if !pager && (tui ||
+				(term.IsTerminal(int(os.Stdout.Fd())) && term.IsTerminal(int(os.Stdin.Fd())))) {
+				return runTUI(args[0], "")
+			}
+			return fmt.Errorf("cannot print a URL argument: %s (open it in the pager instead)", args[0])
+		}
 		// Validate that the argument is a directory. If it's not treat it as
 		// an argument to the non-TUI version of Glow (via fallthrough).
 		info, err := os.Stat(args[0])
@@ -426,6 +442,7 @@ func runTUI(path string, content string) error {
 	cfg.PanStep = panStep
 	cfg.PanIndicatorRight = panIndicatorR
 	cfg.PanIndicatorLeft = panIndicatorL
+	cfg.TocMinMargin = tocMinMargin
 	cfg.EnableMouse = mouse
 	cfg.PreserveNewLines = preserveNewLines
 
@@ -506,6 +523,7 @@ func init() {
 	viper.SetDefault("pan_step", 8)
 	viper.SetDefault("pan_indicator_right", " >")
 	viper.SetDefault("pan_indicator_left", "< ")
+	viper.SetDefault("toc_min_margin", 50)
 
 	rootCmd.AddCommand(configCmd, manCmd)
 }

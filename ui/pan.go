@@ -96,6 +96,9 @@ func (m *pagerModel) panStep(dir linkDir) bool {
 
 // linkVisibleX reports whether any fragment of the link at idx
 // intersects the horizontal window [hoff, hoff+viewportWidth).
+// The window's left edge starts past the table-of-contents
+// panel's occlusion (design B1): a fragment under the panel is
+// not visible, however the pan offset sits.
 func (m *pagerModel) linkVisibleX(idx int) bool {
 	if idx < 0 || idx >= len(m.links) {
 		return false
@@ -105,7 +108,7 @@ func (m *pagerModel) linkVisibleX(idx int) bool {
 		return true
 	}
 	for _, f := range m.links[idx].frags {
-		if f.cend > m.hoff && f.cstart < m.hoff+vw {
+		if f.cend > m.hoff+m.tocOcclusion() && f.cstart < m.hoff+vw {
 			return true
 		}
 	}
@@ -132,13 +135,16 @@ func (m *pagerModel) ensureSelectionVisibleX() {
 	if vw <= 0 {
 		return
 	}
+	// The window's visible left edge: the pan offset plus the
+	// table-of-contents panel's occlusion (design B1).
+	left := m.hoff + m.tocOcclusion()
 	// The fragment nearest the window decides the target offset.
 	best, bestDist := -1, 0
 	for i, f := range m.links[m.selIdx].frags {
 		d := 0
 		switch {
-		case f.cend <= m.hoff:
-			d = m.hoff - f.cend
+		case f.cend <= left:
+			d = left - f.cend
 		case f.cstart >= m.hoff+vw:
 			d = f.cstart - (m.hoff + vw)
 		}
@@ -155,14 +161,17 @@ func (m *pagerModel) ensureSelectionVisibleX() {
 	indRW := runewidth.StringWidth(cfg.indR)
 	switch {
 	case f.cend-f.cstart >= vw:
-		// Wider than the window: align to its start.
-		m.hoff = f.cstart
-	case f.cstart < m.hoff:
-		m.hoff = f.cstart
+		// Wider than the window: align to its start, at the
+		// window's visible left edge.
+		m.hoff = max(0, f.cstart-m.tocOcclusion())
+	case f.cstart < left:
+		m.hoff = f.cstart - m.tocOcclusion()
 		// A line cut at the left edge carries the left
 		// indicator over the window's first cells; leave it
-		// room when the fragment still fits with it.
-		if indLW > 0 && f.cend-f.cstart+indLW <= vw {
+		// room when the fragment still fits with it. Under a
+		// panel the indicator is hidden behind the panel, so
+		// no headroom is needed for it.
+		if indLW > 0 && m.tocOcclusion() == 0 && f.cend-f.cstart+indLW <= vw {
 			m.hoff = max(0, f.cstart-indLW)
 		}
 	case f.cend > m.hoff+vw:

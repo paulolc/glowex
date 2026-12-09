@@ -78,6 +78,12 @@ type Config struct {
 	// an explicitly empty value disables it.
 	PanIndicatorLeft string
 
+	// TocMinMargin is the left-margin width in columns at or
+	// above which the table-of-contents panel opens by default
+	// in the margin (design B1); values below 1 select the
+	// default of 50.
+	TocMinMargin int
+
 	// For debugging the UI
 	GlamourEnabled bool `env:"GLOW_ENABLE_GLAMOUR" envDefault:"true"`
 }

@@ -176,6 +176,12 @@ type linkBuild struct {
 	content string
 	links   []docLink
 	anchors map[string]int // slug -> rendered line
+	// headings are the document-level headings in rendered
+	// coordinates, for the table-of-contents panel (design B1).
+	headings []tocEntry
+	// margin is the centring margin the content was rendered
+	// with; the TOC panel's space rule reads it (design B1).
+	margin int
 }
 
 // --- segmented rendering (design F3; v1.2.0: section-aware segments) ---
@@ -470,7 +476,7 @@ func buildLinkBuild(content string, links []glamour.Link, a *sourceAnalysis, mar
 		rawLineStart[i] = off
 		off += len(ln) + 1
 	}
-	out := linkBuild{content: content, anchors: map[string]int{}}
+	out := linkBuild{content: content, anchors: map[string]int{}, margin: margin}
 
 	// Images are hyperlinked by the renderer and therefore appear in its
 	// link map, but glowex does not walk them (GLOSSARY: images are not
@@ -590,6 +596,16 @@ func buildLinkBuild(content string, links []glamour.Link, a *sourceAnalysis, mar
 			}
 			hcursor = end
 			out.anchors[h.slug] = pm.lineOfPlain[pos]
+			if h.section {
+				// A document-level heading also becomes a
+				// table-of-contents entry (design B1), at the
+				// same rendered line its anchor resolved to.
+				out.headings = append(out.headings, tocEntry{
+					line:  pm.lineOfPlain[pos],
+					level: h.level,
+					text:  h.text,
+				})
+			}
 		}
 	}
 	return out

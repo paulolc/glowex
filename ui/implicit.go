@@ -58,6 +58,8 @@ type headingInfo struct {
 	// except for H1, which the pager renders in ALL CAPS). Anchor targets
 	// are located by searching for this form.
 	renderText string
+	level      int  // the heading's level, 1-6
+	section    bool // a document-level heading (its parent is the document)
 }
 
 // linkedImage records a link whose entire content is an image with
@@ -350,13 +352,16 @@ func analyzeSource(source string) *sourceAnalysis {
 			if t.Level == 1 {
 				renderText = cases.Upper(language.English).String(text)
 			}
+			isSection := t.Parent() != nil && t.Parent().Kind() == ast.KindDocument
 			a.headings = append(a.headings, headingInfo{
 				text:       text,
 				slug:       slugs.slug(text),
 				start:      start,
 				renderText: renderText,
+				level:      t.Level,
+				section:    isSection,
 			})
-			if t.Parent() != nil && t.Parent().Kind() == ast.KindDocument {
+			if isSection {
 				sectionHeadings = append(sectionHeadings, headingAt{line: ln, level: t.Level})
 				a.sectionLn[ln] = true
 			}

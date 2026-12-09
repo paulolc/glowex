@@ -154,6 +154,19 @@ func newModel(cfg Config, content string) tea.Model {
 		return m
 	}
 
+	// A URL argument (design B3, v1.9.0): an http(s) URL as the
+	// argument opens the pager on that URL, loaded exactly as a
+	// clicked external link is — cache-first, else fetched,
+	// classified, and converted — becoming the first history
+	// stop under its final URL. An explicit argument, so session
+	// resume (B11) does not apply.
+	if isRemoteURL(path) {
+		m.state = stateShowDocument
+		m.pager.currentDocument = markdown{localPath: path, Note: path}
+		m.pager.pendingRemoteResume = path
+		return m
+	}
+
 	// Resume start (design B11): with no file argument and the
 	// resume switch on, reopen the saved session where it left
 	// off instead of the file browser. The pager adopts the saved

@@ -35,6 +35,11 @@ type (
 		content string
 		links   []docLink
 		anchors map[string]int
+		// headings and margin feed the table-of-contents panel
+		// (design B1): the document's headings in rendered
+		// coordinates and the margin it was rendered with.
+		headings []tocEntry
+		margin   int
 		// width is the viewport width the content was rendered for.
 		// A result whose width no longer matches the pager's viewport
 		// is stale — a newer render for the current width is already
@@ -142,6 +147,21 @@ type pagerModel struct {
 	// no links are observed inside rendered diagrams).
 	mermaidArt [][2]int
 
+	// Table-of-contents panel (design B1; ui/toc.go): the current
+	// document's headings in rendered coordinates and the margin
+	// it was rendered with, plus the panel's live state. The
+	// state is per document view — it is not stored in history
+	// or the session.
+	toc         []tocEntry
+	margin      int
+	tocSel      int // entry the link walk is on; -1 when it is in the text
+	tocOffset   int // first entry shown in the panel
+	tocOverride tocOverride
+	tocFree     bool // the panel was scrolled by hand; auto-anchoring is suspended
+	tocCur      int  // current-section entry at the last panel sync
+	tocPress    tocPressKind
+	tocPressRow int
+
 	watcher *fsnotify.Watcher
 }
 
@@ -155,6 +175,8 @@ func newPagerModel(common *commonModel) pagerModel {
 		viewport: vp,
 		selIdx:   -1,
 		histIdx:  -1,
+		tocSel:   -1,
+		tocCur:   -2,
 	}
 	m.initWatcher()
 	return m
@@ -224,6 +246,9 @@ func (m *pagerModel) unload() {
 	m.cleanContent = ""
 	m.hoff = 0
 	m.maxLineWidth = 0
+	m.toc = nil
+	m.margin = 0
+	m.resetTocPanel()
 	m.remoteBase = ""
 	m.pendingRemoteResume = ""
 	m.pendingAnchor = ""
@@ -300,6 +325,18 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 	m.tsel = textSel{} // a fresh page drops any text selection
 	m.links = msg.links
 	m.anchors = msg.anchors
+	// The table-of-contents panel (design B1) takes the new
+	// document's headings and margin. A navigation resets the
+	// panel state to the space rule; a reload or resize of the
+	// same document keeps the reader's manual choice.
+	m.toc = msg.headings
+	m.margin = msg.margin
+	if navigated {
+		m.resetTocPanel()
+	}
+	if m.tocSel >= len(m.toc) {
+		m.tocSel = -1
+	}
 	if m.selIdx >= len(m.links) {
 		m.selIdx = -1
 	}
@@ -379,6 +416,10 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 		m.viewport.SetYOffset(0)
 	}
 
+	// The view is settled: anchor the table-of-contents panel to
+	// it (design B1).
+	m.syncTocPanel()
+
 	// The rendered state is settled: persist the session (B11).
 	m.saveSession()
 }
@@ -430,6 +471,7 @@ func (m *pagerModel) handleLinkClick(x, y int) (tea.Cmd, bool) {
 		return nil, false
 	}
 	m.selIdx = idx
+	m.tocSel = -1 // the walk is in the text now (design B1)
 	if cmd, ok := m.followSelected(); ok {
 		return cmd, true
 	}
@@ -495,7 +537,15 @@ const (
 // no link left on the selected link's line pans, on the same pattern.
 // A move that selects a link outside the horizontal window pans the
 // minimum amount that brings its fragment into view.
+//
+// While the table-of-contents panel is open (design B1) its entries
+// are walk stops too: a selection in the panel moves within it, and
+// left from a text link enters the panel at the entry nearest the
+// link's row instead of panning.
 func (m *pagerModel) moveLink(dir linkDir) bool {
+	if m.tocSel >= 0 && m.tocSel < len(m.toc) && m.tocOpen() {
+		return m.moveTocSelection(dir)
+	}
 	if len(m.links) == 0 {
 		return false
 	}
@@ -578,10 +628,22 @@ func (m *pagerModel) moveLink(dir linkDir) bool {
 	case dirDown:
 		m.viewport.ScrollDown(1)
 		m.pruneSelection()
+		m.syncTocPanel()
 	case dirUp:
 		m.viewport.ScrollUp(1)
 		m.pruneSelection()
-	case dirLeft, dirRight:
+		m.syncTocPanel()
+	case dirLeft:
+		// No link further left on this line: while the
+		// table-of-contents panel is open the walk enters it
+		// (design B1); otherwise the key falls through to a
+		// horizontal pan (design B9).
+		if m.tocOpen() {
+			m.enterTocPanel(cur.line)
+		} else {
+			m.panStep(dir)
+		}
+	case dirRight:
 		// No link left on this line in that direction: the key
 		// falls through to a horizontal pan (design B9).
 		m.panStep(dir)
@@ -845,7 +907,15 @@ func (m *pagerModel) jumpToAnchor(slug string) (tea.Cmd, bool) {
 	if !ok {
 		return m.showStatusMessage(pagerStatusMessage{"No such anchor: #" + slug, true}), true
 	}
-	// A jump to the anchor already at the top of the page changes
+	return m.jumpToLine(line)
+}
+
+// jumpToLine scrolls to a rendered line and records the jump in
+// history as an anchor stop (design B6): the table-of-contents
+// panel follows entries through it, by line rather than slug, so
+// duplicate headings land on their own instance (design B1).
+func (m *pagerModel) jumpToLine(line int) (tea.Cmd, bool) {
+	// A jump to the line already at the top of the page changes
 	// nothing and creates no stop (design B6).
 	if line == m.viewport.YOffset() {
 		return nil, true
@@ -859,6 +929,7 @@ func (m *pagerModel) jumpToAnchor(slug string) (tea.Cmd, bool) {
 	m.selIdx = -1
 	m.refreshContent()
 	m.viewport.SetYOffset(line)
+	m.syncTocPanel()
 	m.saveSession()
 	return nil, true
 }
@@ -889,6 +960,7 @@ func (m *pagerModel) historyMove(dir int) (tea.Cmd, bool) {
 		}
 		m.refreshContent()
 		m.viewport.SetYOffset(e.yoff)
+		m.syncTocPanel()
 		m.saveSession()
 		return nil, true
 	}
@@ -960,6 +1032,10 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 		cmd  tea.Cmd
 		cmds []tea.Cmd
 	)
+	// The table-of-contents panel (design B1) anchors to the
+	// text's scroll position; messages the walk does not handle
+	// itself are checked against it in the fallthrough below.
+	yBefore := m.viewport.YOffset()
 
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
@@ -977,6 +1053,14 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 				return m, nil
 			}
 			if msg.String() == keyEsc {
+				// In overlay mode Esc first collapses the
+				// table-of-contents panel (design B1) —
+				// dismiss-first, the standing pattern, before
+				// it can mean history Previous.
+				if m.tocOverlay() {
+					m.collapseTocPanel()
+					return m, nil
+				}
 				// Esc is history Previous (design B6): one stop
 				// back, and back to the file listing at the oldest
 				// stop — the pager's status bar reads
@@ -1037,6 +1121,26 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 		case "?":
 			m.toggleHelp()
 
+		case "t":
+			// Toggle the table-of-contents panel (design B1).
+			m.toggleTocPanel()
+			return m, nil
+
+		case "enter":
+			// With the walk in the table-of-contents panel,
+			// Enter follows the entry (design B1); otherwise
+			// it follows the selected link.
+			if m.tocSel >= 0 && m.tocSel < len(m.toc) && m.tocOpen() {
+				if cmd, ok := m.followTocEntry(m.tocSel); ok {
+					return m, cmd
+				}
+				return m, nil
+			}
+			if cmd, ok := m.followSelected(); ok {
+				return m, cmd
+			}
+			return m, nil
+
 		case "down":
 			if m.moveLink(dirDown) {
 				return m, nil
@@ -1061,12 +1165,6 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 			}
 			// No links at all: the key pans (design B9).
 			m.panStep(dirRight)
-			return m, nil
-
-		case "enter":
-			if cmd, ok := m.followSelected(); ok {
-				return m, cmd
-			}
 			return m, nil
 
 		case "shift+left":
@@ -1148,6 +1246,21 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 	// viewport, which scrolls vertically. Bubbletea reports the
 	// shift modifier on the wheel message (Mouse.Mod).
 	case tea.MouseWheelMsg:
+		// The wheel over the open table-of-contents panel
+		// scrolls the panel alone (design B1); the text never
+		// moves.
+		if m.tocOpen() && msg.X < m.tocPanelWidth() {
+			switch msg.Button {
+			case tea.MouseWheelDown, tea.MouseWheelRight:
+				m.scrollTocPanel(3)
+			case tea.MouseWheelUp, tea.MouseWheelLeft:
+				m.scrollTocPanel(-3)
+			}
+			if !m.tsel.dragging {
+				m.clearTextSelection()
+			}
+			return m, nil
+		}
 		if msg.Mod&tea.ModShift != 0 {
 			switch msg.Button {
 			case tea.MouseWheelRight, tea.MouseWheelDown:
@@ -1198,13 +1311,16 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 			m.clearTextSelection()
 		}
 		m.pruneSelection()
+		m.syncTocAfterScroll(yBefore)
 	case tea.MouseWheelMsg:
 		if !m.tsel.dragging {
 			m.clearTextSelection()
 		}
 		m.pruneSelection()
+		m.syncTocAfterScroll(yBefore)
 	case tea.MouseMsg:
 		m.pruneSelection()
+		m.syncTocAfterScroll(yBefore)
 	}
 
 	return m, tea.Batch(cmds...)
@@ -1212,7 +1328,10 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 
 func (m pagerModel) View() string {
 	var b strings.Builder
-	fmt.Fprint(&b, m.viewport.View()+"\n")
+	// The table-of-contents panel is composited over the
+	// viewport's painted lines (design B1), after the pan
+	// transform, so it stays fixed while the text pans.
+	fmt.Fprint(&b, m.paintTocPanel(m.viewport.View())+"\n")
 
 	// Footer
 	m.statusBarView(&b)
@@ -1302,6 +1421,10 @@ func (m pagerModel) statusBarView(b *strings.Builder) {
 	var note string
 	if showStatusMessage {
 		note = m.statusMessage
+	} else if m.tocSel >= 0 && m.tocSel < len(m.toc) {
+		// glowex: show the table-of-contents entry the walk is
+		// on (design B1), as the link note shows a selected link.
+		note = fmt.Sprintf("%d/%d  %s", m.tocSel+1, len(m.toc), m.toc[m.tocSel].text)
 	} else if m.selIdx >= 0 && m.selIdx < len(m.links) {
 		// glowex: show the selected link's destination (design F2).
 		note = m.linkNote(logo, histHint, scrollPercent, helpNote)
@@ -1375,6 +1498,7 @@ func (m pagerModel) helpView() (s string) {
 	s += "esc      previous page       " + "shift+→ forward" + "   " + "q       quit" + "\n"
 	s += "mouse    wheel scrolls       " + "click   follow link" + "\n"
 	s += "drag     select text         " + "y       copy selection" + "\n"
+	s += "t        toc panel           " + "shift+wheel pan sideways" + "\n"
 
 	s = indent(s, 2)
 
@@ -1402,7 +1526,7 @@ func renderWithGlamour(m pagerModel, md string) tea.Cmd {
 			log.Error("error rendering with Glamour", "error", err)
 			return errMsg{err}
 		}
-		return contentRenderedMsg{content: b.content, links: b.links, anchors: b.anchors, width: m.viewport.Width()}
+		return contentRenderedMsg{content: b.content, links: b.links, anchors: b.anchors, headings: b.headings, margin: b.margin, width: m.viewport.Width()}
 	}
 }
 
