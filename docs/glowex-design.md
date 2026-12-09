@@ -497,6 +497,47 @@ source reports `glowex version 1.2.2`; release tooling may still
 override the value via ldflags. No git tag is created before
 acceptance.
 
+## v1.3.0 — mouse text selection
+
+A left-button drag over the rendered document selects a range of the
+rendered text, painted in reverse video in the same single styling
+pass as the link fragments (both address the clean content, so their
+offsets compose). The selection is anchored in content coordinates —
+rendered line and cell column, margins included — the space link
+fragments use. Dragging to the first or last viewport row scrolls
+one line per motion event, the drag end following the edge. `y`
+copies the selection — plain text, one line per rendered line,
+trailing padding trimmed — by the same two routes `c` uses for the
+whole document (OSC 52 and the system clipboard). Esc, any other
+key, a wheel scroll, or a new document dismisses it; starting a drag
+clears the link-walk selection, and a new press supersedes an
+existing selection.
+
+One behaviour moved: click-to-follow now completes on the release,
+not the press. A press records the anchor and follows nothing; a
+release on the press's own cell is the click. Terminals that report
+a press with the motion bit set (Windows Terminal via ConPTY) still
+work: a press-less motion event is treated as the press, as before.
+
+Verification exposed a latent defect in the shared styling pass,
+fixed in the same round: `applyFragStyles` re-asserted a fragment's
+styling only after the reset spelling `\x1b[0m`, but glamour also
+emits `\x1b[m` (and leads combined sequences with a reset), so a
+long fragment's highlight — a selection, or a link fragment
+spanning a style boundary — died at the first such reset. Resets
+are now recognised in all three spellings and re-asserted after.
+
+Out of scope: keyboard visual mode, double-click word and
+triple-click line selection, selection in the file listing.
+`mouse: false` disables text selection with the rest of the mouse
+handling, leaving the terminal's native selection.
+
+The release is glowex 1.3.0 (semantic versioning: a new capability
+is a MINOR bump). The source default of the `Version` variable in
+`main.go` is `1.3.0`, so a build from source reports
+`glowex version 1.3.0`; release tooling may still override the value
+via ldflags. No git tag is created before acceptance.
+
 ## Commands
 
 ```

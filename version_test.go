@@ -9,7 +9,7 @@ import (
 // glowex 1.2.2 (release tooling may still override the value via
 // ldflags, which does not affect this source default).
 func TestVersionSourceDefault(t *testing.T) {
-	if Version != "1.2.2" {
+	if Version != "1.3.0" {
 		t.Errorf("Version = %q, want \"1.2.2\"", Version)
 	}
 	// The report carries the fork's name, not cobra's command name,

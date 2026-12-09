@@ -254,15 +254,21 @@ func TestPagerMouseClickFollows(t *testing.T) {
 	}
 	fr := m.links[idx].frags[0]
 	click := tea.MouseClickMsg{X: fr.cstart + 1, Y: fr.line - m.viewport.YOffset(), Button: tea.MouseLeft}
+	release := tea.MouseReleaseMsg{X: click.X, Y: click.Y, Button: tea.MouseLeft}
 
 	// A click on empty space does nothing.
 	m2, _ := m.update(tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft})
+	m2, _ = m2.update(tea.MouseReleaseMsg{X: 0, Y: 0, Button: tea.MouseLeft})
 	if m2.selIdx != -1 {
 		t.Fatalf("click on empty space: selIdx = %d, want -1", m2.selIdx)
 	}
-	// A click on a link follows it at once (a command comes back).
-	_, cmd := m.update(click)
-	if cmd == nil {
+	// Since v1.3.0 the press alone follows nothing — it may become a
+	// drag; the release on the same cell completes the click.
+	m3, cmd := m.update(click)
+	if cmd != nil {
+		t.Fatal("press on a link followed before the release")
+	}
+	if _, cmd := m3.update(release); cmd == nil {
 		t.Fatal("click on a link produced no follow command")
 	}
 }
@@ -284,19 +290,28 @@ func TestPagerMouseMotionBitPress(t *testing.T) {
 	}
 	fr := m.links[idx].frags[0]
 	motion := tea.MouseMotionMsg{X: fr.cstart + 1, Y: fr.line - m.viewport.YOffset(), Button: tea.MouseLeft}
+	release := tea.MouseReleaseMsg{X: motion.X, Y: motion.Y, Button: tea.MouseLeft}
 
+	// The motion event is the press; the follow belongs to the
+	// release (v1.3.0), so the press alone produces no command.
 	m2, cmd := m.update(motion)
+	if cmd != nil {
+		t.Fatal("motion-bit press followed before the release")
+	}
+	// An identical second motion event is the same press in the
+	// same cell, not a new one.
+	m2, cmd = m2.update(motion)
+	if cmd != nil {
+		t.Fatal("identical second motion event produced a command")
+	}
+	// The release on the same cell completes the click and follows.
+	m2, cmd = m2.update(release)
 	if cmd == nil {
-		t.Fatal("motion-bit press produced no follow command")
+		t.Fatal("release after a motion-bit press produced no follow command")
 	}
-	// The matching release can arrive as an identical motion event;
-	// it must not follow a second time.
-	if _, cmd := m2.update(motion); cmd != nil {
-		t.Fatal("identical second motion event followed again")
-	}
-	// A real release re-arms the cell.
-	m3, _ := m2.update(tea.MouseReleaseMsg{Button: tea.MouseLeft})
-	if _, cmd := m3.update(motion); cmd == nil {
+	// A fresh press and release follow again.
+	m2, _ = m2.update(motion)
+	if _, cmd := m2.update(release); cmd == nil {
 		t.Fatal("motion press after a release did not follow")
 	}
 }

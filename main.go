@@ -29,9 +29,9 @@ import (
 
 var (
 	// Version as provided by goreleaser; the source default identifies a
-	// build from source as glowex 1.2.2 (semantic versioning — release
+	// build from source as glowex 1.3.0 (semantic versioning — release
 	// tooling may override this via ldflags).
-	Version = "1.2.2"
+	Version = "1.3.0"
 	// CommitSHA as provided by goreleaser.
 	CommitSHA = ""
 

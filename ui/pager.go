@@ -87,11 +87,10 @@ type pagerModel struct {
 	selIdx       int // selected link index, -1 for none
 	cleanContent string
 
-	// The last cell a mouse click was handled at, for treating
-	// motion-bit presses (some terminals) as clicks exactly once.
-	clickCellSet bool
-	clickX       int
-	clickY       int
+	// Mouse text selection (v1.3.0): drag state, press tracking for
+	// telling a click from a drag, and for treating motion-bit
+	// presses (some terminals) as presses exactly once.
+	tsel textSel
 
 	// Browser-style history. entries[histIdx] is the current stop;
 	// renderedPath is the localPath of the last rendered document.
@@ -179,6 +178,7 @@ func (m *pagerModel) unload() {
 	m.viewport.SetYOffset(0)
 	m.selIdx = -1
 	m.links = nil
+	m.tsel = textSel{}
 	m.cleanContent = ""
 	m.pendingAnchor = ""
 	m.pendingRestore = nil
@@ -225,7 +225,7 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 		m.selIdx = -1
 	}
 	m.cleanContent = msg.content
-	m.clickCellSet = false // a fresh page re-arms same-cell clicks
+	m.tsel = textSel{} // a fresh page drops any text selection
 	m.links = msg.links
 	m.anchors = msg.anchors
 	if m.selIdx >= len(m.links) {
@@ -271,12 +271,21 @@ func linksEqual(a, b []docLink) bool {
 }
 
 // refreshContent pushes the current content into the viewport — links
-// underlined, the selected link additionally in reverse video —
-// preserving the scroll offset.
+// underlined, the selected link additionally in reverse video, and
+// any text selection in reverse video — preserving the scroll
+// offset. Link and selection fragments are applied in a single pass:
+// both sets of offsets address the clean content.
 func (m *pagerModel) refreshContent() {
 	s := m.cleanContent
+	var styled []fragStyle
 	if len(m.links) > 0 {
-		s = styleLinks(s, m.links, m.selIdx)
+		styled = append(styled, linkFragStyles(m.links, m.selIdx)...)
+	}
+	if m.tsel.active {
+		styled = append(styled, m.selectionFragStyles(buildPlainMap(m.cleanContent))...)
+	}
+	if len(styled) > 0 {
+		s = applyFragStyles(s, styled)
 	}
 	y := m.viewport.YOffset()
 	m.viewport.SetContent(s)
@@ -577,6 +586,11 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
+		// Esc first dismisses a text selection, if one is active.
+		if msg.String() == keyEsc && m.tsel.active {
+			m.clearTextSelection()
+			return m, nil
+		}
 		switch msg.String() {
 		case "q", keyEsc:
 			if m.state != pagerStateBrowse {
@@ -612,6 +626,16 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 			// Copy using native system clipboard
 			_ = clipboard.WriteAll(m.currentDocument.Body)
 			cmds = append(cmds, m.showStatusMessage(pagerStatusMessage{"Copied contents", false}))
+
+		case "y":
+			// Copy the text selection, if any, by the same two
+			// routes as c.
+			if m.tsel.active {
+				text := m.selectedText(buildPlainMap(m.cleanContent))
+				termenv.Copy(text)
+				_ = clipboard.WriteAll(text)
+				cmds = append(cmds, m.showStatusMessage(pagerStatusMessage{"Copied selection", false}))
+			}
 
 		case "r":
 			return m, loadLocalMarkdown(&m.currentDocument)
@@ -671,37 +695,32 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 		body := string(utils.RemoveFrontmatter([]byte(msg.md.Body)))
 		return m, renderWithGlamour(m, body)
 
-	// A mouse click on a link follows it, as Enter does (design F1).
-	// Wheel messages fall through to the viewport, which scrolls; the
-	// prune below then clears a selection whose link left the page.
+	// Mouse text selection (v1.3.0): a press records the anchor, a
+	// drag selects, and the release decides — a drag leaves its
+	// selection, a press released on its own cell is a click and
+	// follows the link there, as Enter does (design F1). Some
+	// terminals (Windows Terminal via ConPTY) report a press with
+	// the motion bit set, so it arrives as a motion event, never a
+	// click; dragTo treats a press-less motion as the press.
+	// Wheel messages fall through to the viewport, which scrolls;
+	// the prune below then clears a selection whose link left the
+	// page.
 	case tea.MouseClickMsg:
 		if msg.Button == tea.MouseLeft {
-			m.clickCellSet, m.clickX, m.clickY = true, msg.X, msg.Y
-			if cmd, ok := m.handleLinkClick(msg.X, msg.Y); ok {
-				return m, cmd
-			}
+			m.pressAt(msg.X, msg.Y)
+			return m, nil
 		}
 
-	// Some terminals (Windows Terminal via ConPTY) report a button
-	// press with the motion bit set when the pointer moved to the
-	// cell first; the event decoder classifies such a press as a
-	// motion event, never a click, so clicks appear dead while the
-	// wheel (exempt from the motion bit) works. Treat a left-button
-	// motion as the press it is — once per cell, because the matching
-	// release can arrive as an identical motion event and a drag
-	// repeats cells.
 	case tea.MouseMotionMsg:
-		if msg.Button == tea.MouseLeft &&
-			(!m.clickCellSet || msg.X != m.clickX || msg.Y != m.clickY) {
-			m.clickCellSet, m.clickX, m.clickY = true, msg.X, msg.Y
-			if cmd, ok := m.handleLinkClick(msg.X, msg.Y); ok {
-				return m, cmd
-			}
+		if msg.Button == tea.MouseLeft {
+			m.dragTo(msg.X, msg.Y)
 			return m, nil
 		}
 
 	case tea.MouseReleaseMsg:
-		m.clickCellSet = false
+		if cmd, ok := m.releaseAt(msg.X, msg.Y); ok {
+			return m, cmd
+		}
 
 	// The file was changed on disk and we're reloading it
 	case reloadMsg:
@@ -726,9 +745,21 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 	cmds = append(cmds, cmd)
 
 	// Any scroll the walk did not initiate can carry the selected link
-	// off the page; the selection then clears (design F1).
-	switch msg.(type) {
-	case tea.KeyPressMsg, tea.MouseMsg:
+	// off the page; the selection then clears (design F1). A key
+	// press other than the copy key, or a wheel scroll, likewise
+	// dismisses a text selection.
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		if msg.String() != "y" {
+			m.clearTextSelection()
+		}
+		m.pruneSelection()
+	case tea.MouseWheelMsg:
+		if !m.tsel.dragging {
+			m.clearTextSelection()
+		}
+		m.pruneSelection()
+	case tea.MouseMsg:
 		m.pruneSelection()
 	}
 
@@ -899,6 +930,7 @@ func (m pagerModel) helpView() (s string) {
 	s += "↑↓←→    move between links   " + "enter   follow link" + "\n"
 	s += "shift+←/→ history back/fwd   " + "q       quit" + "\n"
 	s += "mouse    wheel scrolls       " + "click   follow link" + "\n"
+	s += "drag     select text         " + "y       copy selection" + "\n"
 
 	s = indent(s, 2)
 

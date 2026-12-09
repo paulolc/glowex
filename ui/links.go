@@ -714,6 +714,41 @@ type fragStyle struct {
 	on, off string
 }
 
+// reassertAfterResets returns s with on inserted after every SGR
+// reset, so a fragment's styling survives the resets in glamour's
+// own rendering. The reset is spelled both \x1b[0m and \x1b[m in
+// glamour's output, and occasionally leads a combined sequence
+// (\x1b[0;38;5;252m), where the attributes reset before the
+// parameters that follow apply; all three forms are re-asserted.
+func reassertAfterResets(s, on string) string {
+	if !strings.Contains(s, "\x1b[") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 16)
+	i := 0
+	for i < len(s) {
+		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '[' {
+			j := i + 2
+			for j < len(s) && !(s[j] >= 0x40 && s[j] <= 0x7e) {
+				j++
+			}
+			if j < len(s) && s[j] == 'm' {
+				params := s[i+2 : j]
+				b.WriteString(s[i : j+1])
+				if params == "" || params == "0" || strings.HasPrefix(params, "0;") {
+					b.WriteString(on)
+				}
+				i = j + 1
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
+}
+
 // applyFragStyles wraps each styled fragment in its on/off sequences.
 // Resets inside a fragment re-assert the sequences so the styling
 // survives glamour's own. Fragment offsets are byte offsets into the
@@ -746,7 +781,7 @@ func applyFragStyles(content string, styled []fragStyle) string {
 			if s < 0 || e > len(line) || s >= e {
 				continue
 			}
-			frag := strings.ReplaceAll(line[s:e], "\x1b[0m", "\x1b[0m"+fs.on)
+			frag := reassertAfterResets(line[s:e], fs.on)
 			line = line[:s] + fs.on + frag + fs.off + line[e:]
 		}
 		lines[ln] = line
@@ -772,6 +807,12 @@ func highlightLink(content string, link docLink) string {
 // parameter 5 is applied on its own, which is the blink attribute, and
 // the links flash. A plain underline takes the link text's colour.
 func styleLinks(content string, links []docLink, sel int) string {
+	return applyFragStyles(content, linkFragStyles(links, sel))
+}
+
+// linkFragStyles returns the styled fragments for the link painting:
+// every link underlined, the selected one additionally reversed.
+func linkFragStyles(links []docLink, sel int) []fragStyle {
 	ulOn := "\x1b[4m"
 	ulOff := "\x1b[24m"
 	styled := make([]fragStyle, 0, len(links))
@@ -785,5 +826,5 @@ func styleLinks(content string, links []docLink, sel int) string {
 			styled = append(styled, fragStyle{f, on, off})
 		}
 	}
-	return applyFragStyles(content, styled)
+	return styled
 }
