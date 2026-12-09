@@ -98,6 +98,11 @@ type commonModel struct {
 	width  int
 	height int
 	styles Styles
+
+	// webCache is the session's remote-document cache (design
+	// B3); it lives here so it outlives any one document.
+	// Created lazily by the pager's remoteCache accessor.
+	webCache *webCache
 }
 
 type model struct {
@@ -156,6 +161,19 @@ func newModel(cfg Config, content string) tea.Model {
 	if path == "" && cfg.Resume && cfg.StateFile != "" {
 		if sess := loadSession(cfg.StateFile); sess != nil {
 			cur := sess.Stops[sess.Index]
+			if isRemoteURL(cur.Path) {
+				// A remote current stop (design B3): the
+				// document loads asynchronously — cache-first,
+				// else by fetch — and the pager adopts the
+				// session when it renders. A load that fails
+				// drops the stop and tries the next candidate
+				// (see the pager's handleWebLoadFailure).
+				m.state = stateShowDocument
+				m.pager.currentDocument = markdown{localPath: cur.Path, Note: cur.Note}
+				m.pager.pendingSession = sess
+				m.pager.pendingRemoteResume = cur.Path
+				return m
+			}
 			if data, err := os.ReadFile(cur.Path); err == nil {
 				cwd, _ := os.Getwd()
 				m.state = stateShowDocument
@@ -211,7 +229,13 @@ func (m model) Init() tea.Cmd {
 	case stateShowStash:
 		cmds = append(cmds, findLocalFiles(*m.common))
 	case stateShowDocument:
-		cmds = append(cmds, renderWithGlamour(m.pager, m.pager.currentDocument.Body))
+		if url := m.pager.pendingRemoteResume; url != "" {
+			// A resume whose current stop is remote loads it
+			// instead of rendering an empty body (design B3).
+			cmds = append(cmds, m.pager.openRemoteCmd(url, false))
+		} else {
+			cmds = append(cmds, renderWithGlamour(m.pager, m.pager.currentDocument.Body))
+		}
 	}
 
 	return tea.Batch(cmds...)

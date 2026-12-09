@@ -47,6 +47,8 @@ var (
 	historySize      int
 	resume           bool
 	mermaidRenderer  string
+	htmlConverter    string
+	webCache         string
 	panStep          int
 	panIndicatorR    string
 	panIndicatorL    string
@@ -183,6 +185,8 @@ func validateOptions(cmd *cobra.Command) error {
 	historySize = viper.GetInt("history_size")
 	resume = viper.GetBool("resume")
 	mermaidRenderer = viper.GetString("mermaid_renderer")
+	htmlConverter = viper.GetString("html_converter")
+	webCache = viper.GetString("web_cache")
 	panStep = viper.GetInt("pan_step")
 	panIndicatorR = viper.GetString("pan_indicator_right")
 	panIndicatorL = viper.GetString("pan_indicator_left")
@@ -413,8 +417,12 @@ func runTUI(path string, content string) error {
 	}
 	if cacheBase, err := os.UserCacheDir(); err == nil {
 		cfg.MermaidCacheDir = filepath.Join(cacheBase, "glow", "glowex-mermaid")
+		cfg.WebCacheDir = filepath.Join(cacheBase, "glow", "web-cache")
 	}
 	cfg.MermaidRenderer = mermaidRenderer
+	cfg.HTMLConverter = htmlConverter
+	cfg.WebCache = webCache
+	cfg.UserAgent = "glowex/" + Version
 	cfg.PanStep = panStep
 	cfg.PanIndicatorRight = panIndicatorR
 	cfg.PanIndicatorLeft = panIndicatorL
@@ -494,6 +502,7 @@ func init() {
 	viper.SetDefault("history_size", 100)
 	viper.SetDefault("resume", true)
 	viper.SetDefault("mermaid_renderer", "figurehead")
+	viper.SetDefault("web_cache", "disk")
 	viper.SetDefault("pan_step", 8)
 	viper.SetDefault("pan_indicator_right", " >")
 	viper.SetDefault("pan_indicator_left", "< ")

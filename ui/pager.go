@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,6 +121,22 @@ type pagerModel struct {
 	// start (design B11).
 	pendingSession *sessionState
 
+	// Remote documents (design B3): remoteBase is the base URL
+	// of the current document — its final URL after redirects —
+	// or "" for a local document. Relative destinations resolve
+	// against it when followed.
+	remoteBase string
+
+	// The URL a resume start must load before anything renders,
+	// when the saved session's current stop is remote (design
+	// B3/B11); read by the top-level model's Init.
+	pendingRemoteResume string
+
+	// restoreFromIdx is the history index a remote restore in
+	// flight came from; a failed restore drops the dead stop and
+	// the pager stays at that index (design B3).
+	restoreFromIdx int
+
 	// Line ranges (inclusive, in the substituted document) of the
 	// mermaid diagrams the last substitution rendered (design B5:
 	// no links are observed inside rendered diagrams).
@@ -207,6 +224,8 @@ func (m *pagerModel) unload() {
 	m.cleanContent = ""
 	m.hoff = 0
 	m.maxLineWidth = 0
+	m.remoteBase = ""
+	m.pendingRemoteResume = ""
 	m.pendingAnchor = ""
 	m.pendingRestore = nil
 	m.unwatchFile()
@@ -608,8 +627,16 @@ func (m *pagerModel) followSelected() (tea.Cmd, bool) {
 		return nil, false
 	}
 	link := m.links[m.selIdx]
+	if m.remoteBase != "" {
+		return m.followFromRemote(link)
+	}
 	switch link.kind {
 	case kindExternal:
+		// http(s) destinations load into the pager (design B3);
+		// every other scheme keeps the OS-opener behaviour.
+		if isRemoteURL(link.dest) {
+			return m.followWebLink(link.dest)
+		}
 		if err := openExternal(link.dest); err != nil {
 			return m.showStatusMessage(pagerStatusMessage{"Cannot open " + link.dest, true}), true
 		}
@@ -635,6 +662,173 @@ func (m *pagerModel) followSelected() (tea.Cmd, bool) {
 		}
 		return m.openFileCmd(target, stripAbsolutePath(target, m.common.cwd)), true
 	}
+}
+
+// remoteCache returns the session's remote-document cache,
+// creating it on first use. It hangs off the common model so it
+// outlives any one document.
+func (m *pagerModel) remoteCache() *webCache {
+	if m.common.webCache == nil {
+		m.common.webCache = newWebCache()
+	}
+	return m.common.webCache
+}
+
+// openRemoteCmd loads a remote document (design B3): cache-first
+// unless bypass is set (reload). The command returns openDocMsg
+// on success, webLoadFailedMsg on failure, and webExternalMsg
+// when the target is HTML and no converter is configured.
+func (m *pagerModel) openRemoteCmd(rawURL string, bypassCache bool) tea.Cmd {
+	cfg := m.common.cfg
+	cache := m.remoteCache()
+	return func() tea.Msg {
+		res := loadRemoteDocument(cfg, cache, rawURL, bypassCache)
+		switch {
+		case res.external != "":
+			return webExternalMsg{url: res.external}
+		case res.err != nil:
+			return webLoadFailedMsg{url: rawURL, err: res.err}
+		default:
+			return openDocMsg{md: res.md}
+		}
+	}
+}
+
+// followWebLink follows an http(s) destination into the pager
+// (design B3). A fragment on the destination lands through the
+// pending-anchor machinery, as a cross-file follow does.
+func (m *pagerModel) followWebLink(dest string) (tea.Cmd, bool) {
+	pathPart, frag := splitFragment(dest)
+	if frag != "" {
+		m.pendingAnchor = frag
+	}
+	return m.openRemoteCmd(pathPart, false), true
+}
+
+// followFromRemote follows a link inside a remote document
+// (design B3). http(s) destinations load as usual; relative
+// destinations resolve against the document's base URL at follow
+// time (Q2 — the converted source is never rewritten); a
+// destination that cannot resolve against the base — a file:
+// URL above all — is inert, so a converted page is never a route
+// into the reader's filesystem (Q10). Other schemes (mailto:)
+// keep the OS-opener behaviour they have in local documents.
+func (m *pagerModel) followFromRemote(link docLink) (tea.Cmd, bool) {
+	dest := link.dest
+	if link.kind == kindAnchor {
+		return m.jumpToAnchor(strings.TrimPrefix(dest, "#"))
+	}
+	if schemeRe.MatchString(dest) {
+		switch {
+		case isRemoteURL(dest):
+			return m.followWebLink(dest)
+		case strings.HasPrefix(strings.ToLower(dest), "file:"):
+			return m.showStatusMessage(pagerStatusMessage{
+				"Cannot open " + dest + " from a remote document", true,
+			}), true
+		default:
+			if err := openExternal(dest); err != nil {
+				return m.showStatusMessage(pagerStatusMessage{"Cannot open " + dest, true}), true
+			}
+			return nil, true
+		}
+	}
+	pathPart, frag := splitFragment(dest)
+	if pathPart == "" {
+		return m.jumpToAnchor(frag)
+	}
+	inert := func() (tea.Cmd, bool) {
+		return m.showStatusMessage(pagerStatusMessage{
+			"Cannot open " + dest + " from a remote document", true,
+		}), true
+	}
+	base, err := url.Parse(m.remoteBase)
+	if err != nil {
+		return inert()
+	}
+	ref, err := url.Parse(pathPart)
+	if err != nil {
+		return inert()
+	}
+	resolved := base.ResolveReference(ref)
+	if resolved.Scheme != "http" && resolved.Scheme != "https" {
+		return inert()
+	}
+	if frag != "" {
+		m.pendingAnchor = frag
+	}
+	return m.openRemoteCmd(resolved.String(), false), true
+}
+
+// handleWebLoadFailure routes a failed remote load (design B3).
+// A fresh follow simply reports the failure. A failed history
+// restore drops the dead stop — the vanished-file rule applied
+// to URLs — and the pager stays where it was. A failed resume
+// load drops the stop from the saved session and tries the next
+// candidate; with none left, the pager returns to the listing.
+func (m *pagerModel) handleWebLoadFailure(msg webLoadFailedMsg) tea.Cmd {
+	if m.pendingSession != nil && m.renderedPath == "" {
+		if cmd, ok := m.dropFailedResumeStop(msg.url); ok {
+			return cmd
+		}
+		m.pendingSession = nil
+		return func() tea.Msg { return exitPagerMsg{} }
+	}
+	if m.pendingRestore != nil {
+		failed := m.histIdx
+		m.pendingRestore = nil
+		if failed >= 0 && failed < len(m.hist) && m.hist[failed].path != m.renderedPath {
+			m.hist = append(m.hist[:failed], m.hist[failed+1:]...)
+			m.histIdx = m.restoreFromIdx
+			if failed < m.restoreFromIdx {
+				m.histIdx--
+			}
+			if m.histIdx >= len(m.hist) {
+				m.histIdx = len(m.hist) - 1
+			}
+			if m.histIdx < 0 {
+				m.histIdx = 0
+			}
+			m.saveSession()
+		}
+	}
+	return m.showStatusMessage(pagerStatusMessage{"Cannot load " + msg.url + ": " + msg.err.Error(), true})
+}
+
+// dropFailedResumeStop removes the stop a resume load failed for
+// from the pending session and returns the command that loads
+// the new current stop — the nearest survivor at or before the
+// failed one, or the first survivor (the loadSession index rule,
+// design B11). The second result is false when no stop remains.
+func (m *pagerModel) dropFailedResumeStop(failedURL string) (tea.Cmd, bool) {
+	sess := m.pendingSession
+	idx := -1
+	for i, stop := range sess.Stops {
+		if stop.Path == failedURL {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return nil, false
+	}
+	sess.Stops = append(sess.Stops[:idx], sess.Stops[idx+1:]...)
+	if len(sess.Stops) == 0 {
+		return nil, false
+	}
+	switch {
+	case sess.Index > idx:
+		sess.Index--
+	case sess.Index == idx && idx > 0:
+		sess.Index = idx - 1
+	default:
+		sess.Index = 0
+	}
+	cur := sess.Stops[sess.Index]
+	if isRemoteURL(cur.Path) {
+		return m.openRemoteCmd(cur.Path, false), true
+	}
+	return m.openFileCmd(cur.Path, cur.Note), true
 }
 
 func splitFragment(dest string) (string, string) {
@@ -700,6 +894,13 @@ func (m *pagerModel) historyMove(dir int) (tea.Cmd, bool) {
 	}
 	restore := e
 	m.pendingRestore = &restore
+	if isRemoteURL(e.path) {
+		// A remote stop restores cache-first, else by fetch
+		// (design B3); a failure drops the stop (see
+		// handleWebLoadFailure).
+		m.restoreFromIdx = next - dir
+		return m.openRemoteCmd(e.path, false), true
+	}
 	return m.openFileCmd(e.path, e.note), true
 }
 
@@ -797,6 +998,9 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 			m.viewport.HalfPageUp()
 
 		case "e":
+			if m.remoteBase != "" {
+				return m, m.showStatusMessage(pagerStatusMessage{"Cannot edit a remote document", true})
+			}
 			lineno := int(math.RoundToEven(float64(m.viewport.TotalLineCount()) * m.viewport.ScrollPercent()))
 			if m.viewport.AtTop() {
 				lineno = 0
@@ -823,6 +1027,11 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 			}
 
 		case "r":
+			// Reloading a remote document re-fetches and
+			// re-converts it, bypassing the cache (design B3).
+			if m.remoteBase != "" {
+				return m, m.openRemoteCmd(m.currentDocument.localPath, true)
+			}
 			return m, loadLocalMarkdown(&m.currentDocument)
 
 		case "?":
@@ -883,8 +1092,29 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 	// The pager followed a link to another local file
 	case openDocMsg:
 		m.currentDocument = msg.md
+		m.pendingRemoteResume = ""
+		if isRemoteURL(msg.md.localPath) {
+			m.remoteBase = msg.md.localPath
+		} else {
+			m.remoteBase = ""
+		}
 		body := string(utils.RemoveFrontmatter([]byte(msg.md.Body)))
 		return m, renderWithGlamour(m, body)
+
+	// A remote load failed (design B3): no navigation; the
+	// failure is reported, and a dead history or session stop is
+	// dropped where the load was a restore.
+	case webLoadFailedMsg:
+		return m, m.handleWebLoadFailure(msg)
+
+	// An HTML target was followed with no converter configured
+	// (design B3, Q12): the URL goes to the OS opener, as it did
+	// before B3.
+	case webExternalMsg:
+		if err := openExternal(msg.url); err != nil {
+			return m, m.showStatusMessage(pagerStatusMessage{"Cannot open " + msg.url, true})
+		}
+		return m, nil
 
 	// Mouse text selection (v1.3.0): a press records the anchor, a
 	// drag selects, and the release decides — a drag leaves its
@@ -931,8 +1161,13 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 			return m, nil
 		}
 
-	// The file was changed on disk and we're reloading it
+	// The file was changed on disk and we're reloading it. The
+	// watcher never arms for a remote document, so this is the
+	// local path in practice; the branch is defensive.
 	case reloadMsg:
+		if m.remoteBase != "" {
+			return m, m.openRemoteCmd(m.currentDocument.localPath, true)
+		}
 		return m, loadLocalMarkdown(&m.currentDocument)
 
 	// We've finished editing the document, potentially making changes. Let's
@@ -1192,7 +1427,10 @@ func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 	// glamour sees the document (design B14).
 	markdown = m.substituteMermaidDiagrams(markdown)
 
-	isCode := !utils.IsMarkdownFile(m.currentDocument.Note)
+	// A remote document is always Markdown — fetched Markdown, or
+	// a converter's output — whatever its URL's extension says
+	// (design B3).
+	isCode := m.remoteBase == "" && !utils.IsMarkdownFile(m.currentDocument.Note)
 	width := max(0, min(int(m.common.cfg.GlamourMaxWidth), m.viewport.Width())) //nolint:gosec
 	if isCode {
 		width = 0
@@ -1266,7 +1504,10 @@ func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 	var extra []srcLink
 	if !isCode {
 		extra = append(extra, scanRefDefLinks(a, m.mermaidArt)...)
-		if m.common.cfg.ImplicitLinks {
+		// Implicit links are filesystem-rooted: a remote
+		// document has no directory to root them in (design
+		// B3). Reference-definition links still apply.
+		if m.common.cfg.ImplicitLinks && m.remoteBase == "" {
 			extra = append(extra, scanImplicitLinks(a, markdown, m.currentDocument.localPath)...)
 		}
 	}
@@ -1352,6 +1593,10 @@ func (m *pagerModel) initWatcher() {
 }
 
 func (m *pagerModel) watchFile() tea.Msg {
+	// A remote document has no directory to watch (design B3).
+	if isRemoteURL(m.currentDocument.localPath) {
+		return nil
+	}
 	dir := m.localDir()
 
 	if err := m.watcher.Add(dir); err != nil {
@@ -1384,6 +1629,9 @@ func (m *pagerModel) watchFile() tea.Msg {
 }
 
 func (m *pagerModel) unwatchFile() {
+	if isRemoteURL(m.currentDocument.localPath) {
+		return
+	}
 	dir := m.localDir()
 
 	err := m.watcher.Remove(dir)

@@ -41,6 +41,27 @@ type Config struct {
 	// by main.
 	MermaidCacheDir string
 
+	// HTMLConverter is the external HTML-to-Markdown command
+	// (design B3): a path or a name resolved on PATH, invoked
+	// with the page URL as its argument and the HTML on stdin.
+	// Empty disables HTML loading (HTML links return to the OS
+	// opener); Markdown targets still load.
+	HTMLConverter string
+
+	// WebCache selects the remote-document cache (design B3):
+	// "disk" (the default) keeps loaded pages on disk in a
+	// wget-style layout; "memory" keeps them in memory only.
+	WebCache string
+
+	// WebCacheDir is the root of the on-disk web cache (design
+	// B3); empty selects the user's cache directory. Set by
+	// main.
+	WebCacheDir string
+
+	// UserAgent identifies glowex, with its version, to web
+	// servers (design B3). Set by main.
+	UserAgent string
+
 	// PanStep is the number of columns one horizontal pan moves
 	// the text area (design B9); values below 1 select the
 	// default of 8.

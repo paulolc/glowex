@@ -34,7 +34,10 @@ const sessionVersion = 1
 // loadSession reads and validates a saved session. Stops whose
 // files no longer exist are dropped; the index is adjusted to the
 // nearest surviving stop at or before it (or the first survivor).
-// It returns nil when no usable stop remains.
+// Remote stops (design B3) cannot be stat'ed: they survive this
+// filter and are validated when restored — cache-first, else by
+// fetch — dropping only when neither yields the document. It
+// returns nil when no usable stop remains.
 func loadSession(path string) *sessionState {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -57,9 +60,11 @@ func loadSession(path string) *sessionState {
 	kept := make([]sessionStop, 0, len(s.Stops))
 	newIndex := -1
 	for i, stop := range s.Stops {
-		info, err := os.Stat(stop.Path)
-		if err != nil || info.IsDir() {
-			continue
+		if !isRemoteURL(stop.Path) {
+			info, err := os.Stat(stop.Path)
+			if err != nil || info.IsDir() {
+				continue
+			}
 		}
 		if i <= s.Index {
 			newIndex = len(kept)

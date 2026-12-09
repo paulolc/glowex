@@ -1,0 +1,355 @@
+package ui
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/charmbracelet/log"
+)
+
+// Remote documents (design B3): following an http(s) link loads
+// the target into the pager instead of handing it to the OS
+// opener. Glowex fetches the page itself — a plain GET, no
+// cookies, no auth headers — and an HTML page is converted to
+// Markdown by the external command named by the html_converter
+// config value, following B14's pattern: the external process
+// converts, glowex owns the result. The converted (or fetched)
+// Markdown then goes through the ordinary rendering pipeline.
+//
+// A remote document's identity is the final URL after redirects:
+// it is the document's path in history stops and the session
+// state, and its note in the status bar. Relative destinations
+// inside it resolve against that URL when followed; destinations
+// that cannot resolve against it — file: URLs above all — are
+// inert, so a converted page is never a route into the reader's
+// filesystem.
+//
+// Loaded Markdown is cached, keyed by the final URL: on disk in
+// a wget-style <host>/<path> layout under the web cache
+// directory (config web_cache: disk, the default), or in memory
+// only (web_cache: memory). Loads are cache-first; reload
+// bypasses the cache and refreshes the entry.
+
+const (
+	webFetchTimeout     = 15 * time.Second
+	webConverterTimeout = 15 * time.Second
+	webMaxBodyBytes     = 5 << 20 // 5 MiB
+)
+
+// isRemoteURL reports whether s is an http(s) URL with a host —
+// the identity form of a remote document, and the shape of an
+// http(s) link destination worth loading.
+func isRemoteURL(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return u.Scheme == "http" || u.Scheme == "https"
+}
+
+// webLoadResult is the outcome of one remote load: exactly one of
+// md (loaded), err (failed; no navigation), or external (an HTML
+// target with no converter configured — hand the URL to the OS
+// opener, as before B3) is set.
+type webLoadResult struct {
+	md       markdown
+	err      error
+	external string
+}
+
+// webLoadFailedMsg reports a remote load that failed; the pager
+// surfaces it as a status message and does not navigate.
+type webLoadFailedMsg struct {
+	url string
+	err error
+}
+
+// webExternalMsg asks the pager to hand a URL to the OS opener:
+// an HTML target followed while html_converter is empty (design
+// B3, Q12).
+type webExternalMsg struct {
+	url string
+}
+
+// loadRemoteDocument loads the document at rawURL, cache-first
+// unless bypass is set (reload). It fetches, follows redirects,
+// classifies the response, converts HTML through the configured
+// converter, and stores the resulting Markdown in the cache
+// under the final URL.
+func loadRemoteDocument(cfg Config, cache *webCache, rawURL string, bypass bool) webLoadResult {
+	if !bypass {
+		if body, ok := cache.get(cfg, rawURL); ok {
+			return webLoadResult{md: markdown{localPath: rawURL, Note: rawURL, Body: body}}
+		}
+	}
+	data, contentType, finalURL, err := fetchWebPage(cfg, rawURL)
+	if err != nil {
+		return webLoadResult{err: err}
+	}
+	if finalURL != rawURL && !bypass {
+		if body, ok := cache.get(cfg, finalURL); ok {
+			return webLoadResult{md: markdown{localPath: finalURL, Note: finalURL, Body: body}}
+		}
+	}
+	var body string
+	if classifyWebTarget(contentType, finalURL) == webMarkdown {
+		body = string(data)
+	} else {
+		if cfg.HTMLConverter == "" {
+			return webLoadResult{external: rawURL}
+		}
+		converted, err := convertHTMLPage(cfg.HTMLConverter, finalURL, data)
+		if err != nil {
+			return webLoadResult{err: err}
+		}
+		body = converted
+	}
+	cache.put(cfg, finalURL, body)
+	return webLoadResult{md: markdown{localPath: finalURL, Note: finalURL, Body: body, Modtime: time.Now()}}
+}
+
+// fetchWebPage GETs rawURL with the pager's limits and returns
+// the body, the response's content type, and the final URL after
+// redirects.
+func fetchWebPage(cfg Config, rawURL string) (data []byte, contentType, finalURL string, err error) {
+	ua := cfg.UserAgent
+	if ua == "" {
+		ua = "glowex"
+	}
+	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("cannot load %s: %w", rawURL, err)
+	}
+	req.Header.Set("User-Agent", ua)
+	client := &http.Client{Timeout: webFetchTimeout}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("cannot load %s: %w", rawURL, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, "", "", fmt.Errorf("cannot load %s: %s", rawURL, resp.Status)
+	}
+	data, err = io.ReadAll(io.LimitReader(resp.Body, webMaxBodyBytes+1))
+	if err != nil {
+		return nil, "", "", fmt.Errorf("cannot load %s: %w", rawURL, err)
+	}
+	if len(data) > webMaxBodyBytes {
+		return nil, "", "", fmt.Errorf("cannot load %s: response exceeds the %d MiB limit", rawURL, webMaxBodyBytes>>20)
+	}
+	final := rawURL
+	if resp.Request != nil && resp.Request.URL != nil {
+		final = resp.Request.URL.String()
+	}
+	return data, resp.Header.Get("Content-Type"), final, nil
+}
+
+type webTargetKind int
+
+const (
+	webMarkdown webTargetKind = iota
+	webHTML
+)
+
+// classifyWebTarget decides whether a fetched page is Markdown
+// (rendered directly) or HTML (converted). The content type
+// decides first; an absent or generic type falls back to the
+// path extension (design B3, Q9). No content sniffing beyond
+// that.
+func classifyWebTarget(contentType, finalURL string) webTargetKind {
+	if mt, _, err := mime.ParseMediaType(contentType); err == nil {
+		switch strings.ToLower(mt) {
+		case "text/html", "application/xhtml+xml":
+			return webHTML
+		case "text/markdown", "text/x-markdown", "text/plain":
+			return webMarkdown
+		}
+	}
+	if u, err := url.Parse(finalURL); err == nil {
+		switch strings.ToLower(path.Ext(u.Path)) {
+		case ".md", ".markdown":
+			return webMarkdown
+		}
+	}
+	return webHTML
+}
+
+// convertHTMLPage runs the configured converter on one fetched
+// page: the page's final URL is the argument (so the converter
+// can absolutise links itself), the HTML is on stdin, and the
+// converted Markdown is read from stdout — the B14 invocation
+// shape. Relative destinations the converter leaves relative are
+// resolved by glowex at follow time (design B3, Q2).
+func convertHTMLPage(converter, pageURL string, html []byte) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), webConverterTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, converter, pageURL) //nolint:gosec // the converter is the user's own configured command
+	cmd.Stdin = bytes.NewReader(html)
+	out, err := cmd.Output()
+	if ctx.Err() == context.DeadlineExceeded {
+		return "", fmt.Errorf("converter %s timed out after %s", converter, webConverterTimeout)
+	}
+	if err != nil {
+		return "", fmt.Errorf("converter %s failed: %w", converter, err)
+	}
+	md := string(out)
+	if strings.TrimSpace(md) == "" {
+		return "", fmt.Errorf("converter %s produced no output for %s", converter, pageURL)
+	}
+	return md, nil
+}
+
+// webCache holds loaded remote Markdown, keyed by final URL. In
+// disk mode (the default) entries live on disk in a wget-style
+// layout and are mirrored in memory; in memory mode nothing is
+// written to disk.
+type webCache struct {
+	mu  sync.Mutex
+	mem map[string]string
+}
+
+func newWebCache() *webCache {
+	return &webCache{mem: make(map[string]string)}
+}
+
+func webCacheMemoryOnly(cfg Config) bool {
+	return strings.EqualFold(strings.TrimSpace(cfg.WebCache), "memory")
+}
+
+func (c *webCache) get(cfg Config, rawURL string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if body, ok := c.mem[rawURL]; ok {
+		return body, true
+	}
+	if webCacheMemoryOnly(cfg) {
+		return "", false
+	}
+	p, err := webCachePath(cfg, rawURL)
+	if err != nil {
+		return "", false
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return "", false
+	}
+	body := string(data)
+	c.mem[rawURL] = body
+	return body, true
+}
+
+func (c *webCache) put(cfg Config, rawURL, body string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.mem[rawURL] = body
+	if webCacheMemoryOnly(cfg) {
+		return
+	}
+	p, err := webCachePath(cfg, rawURL)
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { //nolint:gosec
+		log.Debug("web cache: cannot create directory", "err", err)
+		return
+	}
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil { //nolint:gosec // cached public pages, not secrets
+		log.Debug("web cache: cannot write entry", "err", err)
+	}
+}
+
+// webCacheRoot is the root of the on-disk web cache: the
+// configured directory, or glow/web-cache under the user's cache
+// directory.
+func webCacheRoot(cfg Config) string {
+	if cfg.WebCacheDir != "" {
+		return cfg.WebCacheDir
+	}
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(base, "glow", "web-cache")
+}
+
+// webCachePath maps a URL to its cache file in a wget-style
+// layout: <root>/<host>/<path segments>, where a directory URL
+// (path empty or ending in "/") takes an "index" leaf, a query
+// string becomes a sanitised "@" suffix on the leaf, and the
+// leaf carries a .md extension unless it already ends in one.
+// Every segment is sanitised, so no URL can make the result
+// escape the cache root.
+func webCachePath(cfg Config, rawURL string) (string, error) {
+	root := webCacheRoot(cfg)
+	if root == "" {
+		return "", fmt.Errorf("no web cache directory")
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "", err
+	}
+	parts := []string{sanitiseCacheSegment(u.Host)}
+	for _, seg := range strings.Split(u.Path, "/") {
+		if seg == "" {
+			continue
+		}
+		parts = append(parts, sanitiseCacheSegment(seg))
+	}
+	if len(parts) == 1 || strings.HasSuffix(u.Path, "/") {
+		parts = append(parts, "index")
+	}
+	leaf := parts[len(parts)-1]
+	if u.RawQuery != "" {
+		sum := sha256.Sum256([]byte(u.RawQuery))
+		q := sanitiseCacheSegment(u.RawQuery)
+		if len(q) > 48 {
+			q = q[:48]
+		}
+		leaf += "@" + q + "-" + hex.EncodeToString(sum[:4])
+	}
+	if !strings.HasSuffix(strings.ToLower(leaf), ".md") && !strings.HasSuffix(strings.ToLower(leaf), ".markdown") {
+		leaf += ".md"
+	}
+	parts[len(parts)-1] = leaf
+	p := filepath.Join(append([]string{root}, parts...)...)
+	if !strings.HasPrefix(p, filepath.Clean(root)+string(os.PathSeparator)) {
+		return "", fmt.Errorf("cache path for %s escapes the cache root", rawURL)
+	}
+	return p, nil
+}
+
+// sanitiseCacheSegment reduces one cache path segment (host,
+// path segment, or query) to [A-Za-z0-9._-], replacing every
+// other byte with "_". A segment that reduces to "", "." or
+// ".." becomes "_", so a crafted URL cannot traverse.
+func sanitiseCacheSegment(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+			c == '.' || c == '_' || c == '-' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	out := b.String()
+	if out == "" || out == "." || out == ".." {
+		return "_"
+	}
+	return out
+}
