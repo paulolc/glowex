@@ -336,6 +336,25 @@ the interaction with links inside code blocks (implicit links are
 matched there — panning moves their screen cells, so hit-testing
 and the walk must account for the offset).
 
+## B10 — Source copy for a selection
+
+Status: noted — low priority (Paulo, Dec 8, 2026).
+
+Copy the Markdown source corresponding to a rendered selection,
+instead of the rendered text the v1.3.x selection copies. Raised
+and set aside during the v1.3.1 discussion: the natural gesture,
+Shift+drag, is intercepted by mainstream terminals for their own
+native selection and never reaches the app, so the gesture would
+have to be Ctrl+drag (forwarded by xterm and Windows Terminal, the
+modifier visible in the mouse event). The substantive problem is
+the mapping: rendering wraps lines, inserts section indentation,
+draws table borders, hides link destinations, and uppercases H1
+text, so a rendered range has no exact source counterpart; plain
+paragraphs admit a heuristic match, tables, code blocks, and
+headings degrade or fail. Needs its own design — gesture
+confirmation per terminal, mapping rules, failure behaviour —
+before any implementation.
+
 ## Also noted (from the mdh plan; one line each, undescribed)
 
 - Link-catalog diagnostics and a `check` command (mdh MDH001–007).
