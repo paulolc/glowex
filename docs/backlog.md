@@ -67,11 +67,10 @@ at the backlog item it belongs to.
   current section's branch? Does the document column narrow or
   does the sidebar overlay? Clicking a heading jumps (anchor
   machinery)? Duplicate heading texts?
-- **B14 (Mermaid diagrams):** which external renderer — the
-  official `mmdc` (Node + headless Chrome) or a lighter one, and
-  is the command configurable? Output form — an image via a
-  terminal graphics protocol, or text/ASCII output? Cache by
-  content hash? Failure falls back to the source block?
+- **B14 (Mermaid diagrams):** which existing mermaid-to-text
+  renderer, and is the command configurable? Cache by content
+  hash? Failure falls back to the source block? Over-wide output
+  vs the text column (B9)?
 
 ## B1 — Table of contents
 
@@ -469,38 +468,40 @@ and do manual folds survive scrolling?); truncation of long
 titles; duplicate heading texts (shared with B1); behaviour in
 documents without headings.
 
-## B14 — Render Mermaid diagrams via an external command-line renderer
+## B14 — Render Mermaid diagrams via an external mermaid-to-text renderer
 
 Status: proposed (Paulo, Dec 8, 2026).
 
 Markdown documents carry Mermaid diagrams as fenced code blocks
 tagged `mermaid`; today they render as source text. glowex should
-instead hand the diagram source to an external command-line
-renderer and show the rendered diagram in place of the block.
+instead hand the diagram source to an existing external
+mermaid-to-text command-line renderer and show its ASCII/Unicode
+output in place of the block (settled by Paulo, Dec 8, 2026: a
+text renderer — not the image route of the official `mmdc`
+CLI, which would need a terminal graphics protocol the pager
+does not have).
 
 Working description: when a document containing a `mermaid` block
 is rendered, each block's source goes to the configured external
-command; its output replaces the block in the pager. A renderer
-that is missing or fails leaves the source block as-is (today's
-behaviour), with at most a status note. Rendering is expensive
-(the official renderer's startup is measured in seconds), so
-results are cached by diagram content hash.
+command; its text output replaces the block in the pager and
+flows like any other preformatted block. A renderer that is
+missing or fails leaves the source block as-is (today's
+behaviour), with at most a status note. Results are cached by
+diagram content hash.
 
-To refine: the renderer itself — `mmdc` (the official Mermaid
-CLI; Node plus a headless Chrome, a heavy dependency) against
-lighter alternatives; whether the command is a config value
-(executable plus arguments) rather than a hard-coded choice; the
-output form — PNG/SVG from the renderer implies a terminal
-graphics protocol (kitty / iTerm2 / sixel) to display it, which
-is a new capability for a pager that currently paints text only,
-whereas a text-output renderer yields ASCII/Unicode art that
-flows like the code blocks B9 concerns; which layer runs the
-command (the layering rule puts process execution — a side
-effect on the machine — in glowex, not the glamour fork; the fork
-could at most mark the block); diagram sizing against the text
-column and the renderer's theme (dark/light, to match the pager
-style); the cache's location and lifetime; the CLI print path
-(source unchanged, or rendered output?).
+To refine: which existing mermaid-to-text renderer (the
+candidates are small standalone tools that read Mermaid source
+and print ASCII/Unicode art); whether the command is a config
+value (executable plus arguments) rather than a hard-coded
+choice; which layer runs the command — the layering rule puts
+process execution (a side effect on the machine) in glowex, not
+the glamour fork, and since the output is plain text the natural
+route is a pre-render substitution in glowex: replace each
+`mermaid` block with its rendered text before glamour sees the
+document, leaving the fork untouched; diagram width against the
+text column (over-wide output meets B9's question); the cache's
+location and lifetime; the CLI print path (source unchanged, or
+rendered output?).
 
 ## Also noted (from the mdh plan; one line each, undescribed)
 
