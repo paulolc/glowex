@@ -94,6 +94,32 @@ func GlamourStyleForPager(style string) glamour.TermRendererOption {
 	}
 }
 
+// HeadingUpperFlags resolves the style the pager renders with and
+// reports, for heading levels 1–6 (indexed by level; index 0 is
+// unused), whether that level's text is rendered in ALL CAPS.
+// Glamour resolves a heading's style by cascading the base heading
+// block with the per-level block, the per-level value winning where
+// it is set; the flags mirror that resolution for the style's
+// `upper` property. The pager's source analysis needs them to
+// locate headings in the rendered text (design B1): a heading whose
+// rendered form is uppercased is searched for in that form.
+func HeadingUpperFlags(style string) ([7]bool, error) {
+	cfg, err := styleConfigFor(style, false)
+	if err != nil {
+		return [7]bool{}, err
+	}
+	blocks := [7]ansi.StyleBlock{1: cfg.H1, 2: cfg.H2, 3: cfg.H3, 4: cfg.H4, 5: cfg.H5, 6: cfg.H6}
+	var flags [7]bool
+	for level := 1; level <= 6; level++ {
+		upper := blocks[level].Upper
+		if upper == nil {
+			upper = cfg.Heading.Upper
+		}
+		flags[level] = upper != nil && *upper
+	}
+	return flags, nil
+}
+
 // GlamourStyle returns a glamour.TermRendererOption based on the given style.
 func GlamourStyle(style string, isCode bool) glamour.TermRendererOption {
 	return func(tr *glamour.TermRenderer) error {

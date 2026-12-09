@@ -45,7 +45,10 @@ func (p *rawPainter) start() {
 	defer p.mu.Unlock()
 	_, _ = io.WriteString(p.w, "\x1b[?1049h\x1b[?25l")
 	if p.mouse {
-		_, _ = io.WriteString(p.w, "\x1b[?1002h\x1b[?1006h")
+		// All-motion reporting (1003), as in the standard
+		// renderer's MouseModeAllMotion (v1.9.2): button motion
+		// plus the no-button motion the TOC hover needs.
+		_, _ = io.WriteString(p.w, "\x1b[?1003h\x1b[?1006h")
 	}
 }
 
@@ -53,7 +56,7 @@ func (p *rawPainter) stop() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.mouse {
-		_, _ = io.WriteString(p.w, "\x1b[?1002l\x1b[?1006l")
+		_, _ = io.WriteString(p.w, "\x1b[?1003l\x1b[?1006l")
 	}
 	_, _ = io.WriteString(p.w, "\x1b[?25h\x1b[?1049l")
 	if p.tty != nil {

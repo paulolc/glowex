@@ -404,7 +404,11 @@ func (m model) View() tea.View {
 	v := tea.NewView(content)
 	v.AltScreen = true
 	if m.common.cfg.EnableMouse {
-		v.MouseMode = tea.MouseModeCellMotion
+		// All-motion reporting (v1.9.2): cell motion plus motion
+		// with no button held, which the table-of-contents hover
+		// needs (design B1). Button motion — drags — is reported
+		// exactly as under cell motion.
+		v.MouseMode = tea.MouseModeAllMotion
 	}
 	return v
 }

@@ -54,9 +54,11 @@ type headingInfo struct {
 	text  string
 	slug  string
 	start int // byte offset of the heading text in the source
-	// renderText is the heading text as glamour renders it (equal to text
-	// except for H1, which the pager renders in ALL CAPS). Anchor targets
-	// are located by searching for this form.
+	// renderText is the heading text as glamour renders it: equal to
+	// text except at levels whose effective style uppercases (always
+	// H1 under the pager's configuration; any level when the style
+	// sets `upper` — design B1, v1.9.2). Anchor targets are located
+	// by searching for this form.
 	renderText string
 	level      int  // the heading's level, 1-6
 	section    bool // a document-level heading (its parent is the document)
@@ -276,7 +278,23 @@ func fenceMarker(line string) (byte, int, bool) {
 
 // analyzeSource parses the markdown source once and extracts explicit
 // links, headings, and the per-line classification implicit matching needs.
+// It models the pager's built-in case behaviour only: H1 renders in
+// ALL CAPS (the fork's WithH1Uppercase). Callers that know the
+// effective style use analyzeSourceUpper.
 func analyzeSource(source string) *sourceAnalysis {
+	return analyzeSourceUpper(source, [7]bool{1: true})
+}
+
+// analyzeSourceUpper is analyzeSource with the style's per-level
+// uppercase flags (utils.HeadingUpperFlags, indexed by heading
+// level): a level whose effective style sets `upper` renders its
+// headings in ALL CAPS whatever their authored case, and the
+// analysis records that rendered form so the headings can be
+// located in the rendered text (design B1, v1.9.2). Before v1.9.2
+// only the H1 transform was modelled, so a stylesheet uppercasing
+// every level (Paulo's) made its H2–H6 headings unfindable — they
+// lost both their table-of-contents entries and their anchors.
+func analyzeSourceUpper(source string, upper [7]bool) *sourceAnalysis {
 	src := []byte(source)
 	a := &sourceAnalysis{
 		headingLn: map[int]bool{},
@@ -312,7 +330,7 @@ func analyzeSource(source string) *sourceAnalysis {
 
 	// inHeading tracks the level of the heading whose children the walk is
 	// currently inside, so link texts can be stored in their rendered case
-	// (ALL CAPS inside H1).
+	// (ALL CAPS inside a heading at an uppercased level).
 	inHeading := 0
 	// autoCursor locates autolinks in the source: goldmark's AutoLink node
 	// carries no child Text, so the range is found by searching for the
@@ -349,7 +367,7 @@ func analyzeSource(source string) *sourceAnalysis {
 			copy(path, stack)
 			headings = append(headings, headingAt{line: ln, path: path, level: t.Level})
 			renderText := text
-			if t.Level == 1 {
+			if upper[t.Level] {
 				renderText = cases.Upper(language.English).String(text)
 			}
 			isSection := t.Parent() != nil && t.Parent().Kind() == ast.KindDocument
@@ -375,7 +393,7 @@ func analyzeSource(source string) *sourceAnalysis {
 				})
 			}
 			if start, end, ok := nodeRange(t); ok && text != "" {
-				if inHeading == 1 {
+				if inHeading >= 1 && inHeading <= 6 && upper[inHeading] {
 					text = cases.Upper(language.English).String(text)
 				}
 				a.explicit = append(a.explicit, srcLink{

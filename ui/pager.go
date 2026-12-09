@@ -158,6 +158,8 @@ type pagerModel struct {
 	tocSavedSel int // text selection remembered at panel entry (v1.9.1)
 	tocOffset   int // first entry shown in the panel
 	tocOverride tocOverride
+	tocManual   bool // the reader toggled the panel with `t`; a resize defers to it (v1.9.2)
+	tocHover    int  // entry under the mouse; -1 when none (v1.9.2)
 	tocFree     bool // the panel was scrolled by hand; auto-anchoring is suspended
 	tocCur      int  // current-section entry at the last panel sync
 	tocPress    tocPressKind
@@ -178,6 +180,7 @@ func newPagerModel(common *commonModel) pagerModel {
 		histIdx:     -1,
 		tocSel:      -1,
 		tocSavedSel: -1,
+		tocHover:    -1,
 		tocCur:      -2,
 	}
 	m.initWatcher()
@@ -332,12 +335,22 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 	// panel state to the space rule; a reload or resize of the
 	// same document keeps the reader's manual choice.
 	m.toc = msg.headings
+	m.tocHover = -1 // the entries are a fresh render's (design B1, v1.9.2)
 	m.margin = msg.margin
 	if navigated {
 		m.resetTocPanel()
 	}
 	if m.tocSel >= len(m.toc) {
 		m.tocSel = -1
+	}
+	if m.tocSel >= 0 && !m.tocOpen() {
+		// The panel closed under the walk — a resize's space
+		// rule re-evaluating, not a navigation (those reset the
+		// panel above): the strip never holds a selection, so
+		// the walk returns to the text, restoring the selection
+		// it held when it entered (design B1, v1.9.2).
+		m.tocSel = -1
+		m.restoreTocSelection()
 	}
 	if m.selIdx >= len(m.links) {
 		m.selIdx = -1
@@ -1263,6 +1276,14 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 			m.dragTo(msg.X, msg.Y)
 			return m, nil
 		}
+		if msg.Button == tea.MouseNone {
+			// No-button motion is hover (design B1, v1.9.2):
+			// it marks the table-of-contents entry under the
+			// pointer and does nothing else — no scroll, no
+			// selection pruning.
+			m.tocHoverAt(msg.X, msg.Y)
+			return m, nil
+		}
 
 	case tea.MouseReleaseMsg:
 		if cmd, ok := m.releaseAt(msg.X, msg.Y); ok {
@@ -1320,6 +1341,11 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 	// We've received terminal dimensions, either for the first time or
 	// after a resize
 	case tea.WindowSizeMsg:
+		// A resize re-evaluates the table-of-contents panel
+		// against the space rule (design B1, v1.9.2), unless the
+		// reader toggled it with `t`; the re-render below brings
+		// the fresh margin the rule reads.
+		m.tocResizeFollowsRule()
 		return m, renderWithGlamour(m, m.currentDocument.Body)
 
 	case statusMessageTimeoutMsg:
@@ -1649,7 +1675,22 @@ func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 		markdown = utils.WrapCodeBlock(markdown, filepath.Ext(m.currentDocument.Note))
 	}
 
-	a := analyzeSource(markdown)
+	// The source analysis must model the case the style renders
+	// headings in: the pager forces H1 uppercase, and the style
+	// itself may uppercase any level (Paulo's stylesheet sets
+	// `upper` on the base heading block, which glamour cascades
+	// to every level). A heading whose rendered form is not
+	// modelled is never located in the rendered text and loses
+	// its anchor and its table-of-contents entry (design B1,
+	// v1.9.2). A style that cannot be resolved falls back to the
+	// H1-only model; the renderer fails on it below anyway.
+	upper := [7]bool{1: true}
+	if flags, err := utils.HeadingUpperFlags(m.common.cfg.GlamourStyle); err == nil {
+		for level := range flags {
+			upper[level] = upper[level] || flags[level]
+		}
+	}
+	a := analyzeSourceUpper(markdown, upper)
 	// Extra links for the fork: reference-definition links (design
 	// B5) first, so they win over implicit filesystem links of the
 	// same text, then implicit links (design F0).

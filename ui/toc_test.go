@@ -132,8 +132,10 @@ func TestTocWideMarginOpenByDefault(t *testing.T) {
 	if m.tocOverlay() {
 		t.Error("a roomy panel must not be overlay mode")
 	}
-	if got := m.tocPanelWidth(); got != 50 {
-		t.Errorf("panel width = %d, want the margin (50)", got)
+	// The box is the margin minus the separation column
+	// (v1.9.2); the footprint — box plus gap — is the margin.
+	if got := m.tocPanelWidth(); got != 49 {
+		t.Errorf("panel width = %d, want the margin minus the gap (49)", got)
 	}
 	if got := m.tocOcclusion(); got != 50 {
 		t.Errorf("occlusion = %d, want 50", got)
@@ -156,8 +158,8 @@ func TestTocNarrowMarginStrip(t *testing.T) {
 		if m.tocOpen() {
 			t.Fatalf("width %d: panel open below the threshold", w)
 		}
-		if got := m.tocOcclusion(); got != tocStripWidth {
-			t.Errorf("width %d: occlusion = %d, want the strip box's %d cells", w, got, tocStripWidth)
+		if got := m.tocOcclusion(); got != tocStripWidth+1 {
+			t.Errorf("width %d: occlusion = %d, want the strip box's %d cells plus its gap", w, got, tocStripWidth)
 		}
 		// The collapsed form is a 3-wide box (v1.9.1): borders
 		// at the top and bottom, and a single `>` on the

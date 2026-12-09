@@ -41,6 +41,7 @@ func TestPaintModelRendersDocument(t *testing.T) {
 		GlamourEnabled:  true,
 		GlamourStyle:    "dark",
 		GlamourMaxWidth: 80,
+		MaxIndent:       50,
 		Path:            path,
 	}
 
@@ -68,7 +69,10 @@ func TestPaintModelRendersDocument(t *testing.T) {
 	}
 
 	exec(pm.Init())
-	msgCh <- tea.WindowSizeMsg{Width: 80, Height: 24}
+	// Width 100 leaves a render margin beside the TOC strip, so
+	// the document's text is not under the strip or its
+	// separation column (v1.9.2) and survives whole in the frame.
+	msgCh <- tea.WindowSizeMsg{Width: 100, Height: 24}
 
 	deadline := time.Now().Add(3 * time.Second)
 	for {
