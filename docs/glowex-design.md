@@ -562,6 +562,44 @@ variable in `main.go` is `1.3.1`, so a build from source reports
 `glowex version 1.3.1`; release tooling may still override the
 value via ldflags. No git tag is created before acceptance.
 
+## v1.4.0 — anchor jumps as first-class history stops (backlog B6)
+
+History stops are uniform. Every anchor jump — in-document
+(`#heading`), cross-file (`other.md#section`), or to the same file
+named by filename — is its own stop storing path, scroll offset,
+and selection, exactly like a file navigation; Shift+←/→ (and Esc,
+below) step through file and anchor stops in the order they
+happened. A cross-file anchor stop records the anchor's position
+when it is created, not offset 0 with the anchor applied to the
+view only. An anchor jump always scrolls the heading to the top
+of the page; the one exception to stop creation is the no-op — a
+jump to the anchor already at the top changes nothing and creates
+no stop. Repeated follows of the same anchor create repeated
+stops (browser behaviour).
+
+Anchor stops carry an `anchor` mark. Arriving at one via
+back/forward with no stored selection selects the first link at
+or after the stop's position on the page it lands on; a selection
+the reader made before leaving the stop is stored on departure
+and restored as usual. The history cap is the `history_size`
+config value (default 100), enforced on the combined sequence by
+dropping the oldest stops.
+
+Esc is history Previous (Paulo, at implementation): in the pager
+it steps one stop back, and at the oldest stop it returns to the
+file listing, as before. The status bar's history hint reads
+"ESC - Previous"; the Shift+←/→ bindings remain and are shown in
+the help view. This supersedes the v1.3.0 note that Esc only
+dismisses a text selection: Esc still clears a selection — as
+part of going back, or when it dismisses the "Copied selection"
+status message.
+
+The release is glowex 1.4.0 (semantic versioning: a new
+capability is a MINOR bump). The source default of the `Version`
+variable in `main.go` is `1.4.0`, so a build from source reports
+`glowex version 1.4.0`; release tooling may still override the
+value via ldflags. No git tag is created before acceptance.
+
 ## Commands
 
 ```

@@ -34,13 +34,7 @@ at the backlog item it belongs to.
   definition only (mdh rule) or anywhere? How do definition lines
   render (`→ Label`, dimmed, hidden)? Duplicate labels? Is a
   missing destination styled as broken?
-- **B6 (anchor history):** settled in discussion (Paulo, Dec 8,
-  2026): an anchor stop selects the first link at/after the
-  destination heading; a jump always scrolls the anchor to the top
-  of the page; the history cap is a config value, not a constant;
-  repeated follows of the same anchor create repeated stops
-  (browser behaviour), except a no-op jump to the anchor already
-  at the top, which creates none.
+- **B6 (anchor history):** done in v1.4.0 — see the item.
 - **B7 (form widgets), family-wide:** source syntax — native
   Markdown where it exists, HTML forms, a glowex convention, or a
   mix? State — presentational only, in-memory, persisted per
@@ -185,8 +179,7 @@ missing destination is styled as broken.
 
 ## B6 — History (previous/next) covers intra-page anchor jumps
 
-Status: settled in discussion (Paulo, Dec 8, 2026) — ready for
-design and implementation.
+Status: done (v1.4.0, Dec 8, 2026).
 
 Extend link navigation history so that anchor navigation is a
 first-class part of the previous/next (shift+← / shift+→) sequence,
@@ -229,6 +222,11 @@ Settled as well: repeated follows of the same anchor create
 repeated stops — browser behaviour. The single exception is the
 no-op jump (the anchor is already at the top of the page), which
 creates no stop; a navigation that changes nothing is not a stop.
+
+Added at implementation (Paulo, Dec 8, 2026): Esc is history
+Previous — it loads the previous stop, and at the oldest stop it
+returns to the file listing. The status bar shows "ESC - Previous"
+in place of the Shift+←/→ hint (the bindings remain).
 
 ## B7 — Form widgets
 
