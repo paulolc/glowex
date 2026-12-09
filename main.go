@@ -45,6 +45,7 @@ var (
 	maxIndent        uint // cap for the TUI column's centring indent
 	implicitLinks    bool
 	historySize      int
+	resume           bool
 	showAllFiles     bool
 	showLineNumbers  bool
 	preserveNewLines bool
@@ -176,6 +177,7 @@ func validateOptions(cmd *cobra.Command) error {
 	maxIndent = viper.GetUint("max-indent")
 	implicitLinks = viper.GetBool("implicit_links")
 	historySize = viper.GetInt("history_size")
+	resume = viper.GetBool("resume")
 	mouse = viper.GetBool("mouse")
 	pager = viper.GetBool("pager")
 	tui = viper.GetBool("tui")
@@ -394,6 +396,13 @@ func runTUI(path string, content string) error {
 	cfg.MaxIndent = maxIndent
 	cfg.ImplicitLinks = implicitLinks
 	cfg.HistorySize = historySize
+	cfg.Resume = resume
+	// The session state lives beside the config file (design B11).
+	if scope := gap.NewScope(gap.User, "glow"); scope != nil {
+		if dirs, err := scope.ConfigDirs(); err == nil && len(dirs) > 0 {
+			cfg.StateFile = filepath.Join(dirs[0], "glowex-state.json")
+		}
+	}
 	cfg.EnableMouse = mouse
 	cfg.PreserveNewLines = preserveNewLines
 
@@ -468,6 +477,7 @@ func init() {
 	viper.SetDefault("all", true)
 	viper.SetDefault("implicit_links", true)
 	viper.SetDefault("history_size", 100)
+	viper.SetDefault("resume", true)
 
 	rootCmd.AddCommand(configCmd, manCmd)
 }

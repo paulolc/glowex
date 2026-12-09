@@ -107,6 +107,10 @@ type pagerModel struct {
 	pendingAnchor  string
 	pendingRestore *histEntry
 
+	// A saved session to adopt on the first render after a resume
+	// start (design B11).
+	pendingSession *sessionState
+
 	watcher *fsnotify.Watcher
 }
 
@@ -171,6 +175,9 @@ func (m *pagerModel) showStatusMessage(msg pagerStatusMessage) tea.Cmd {
 
 func (m *pagerModel) unload() {
 	log.Debug("unload")
+	// Persist the session before the view state is torn down, so
+	// quitting from the file browser still resumes here (B11).
+	m.saveSession()
 	if m.showHelp {
 		m.toggleHelp()
 	}
@@ -211,7 +218,32 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 	note := m.currentDocument.Note
 	navigated := m.histIdx >= 0 && path != m.renderedPath
 
-	if m.pendingRestore == nil && !(path == "" && m.renderedPath == "") {
+	if m.pendingSession != nil && (m.pendingRestore != nil ||
+		m.pendingSession.Index >= len(m.pendingSession.Stops) ||
+		m.pendingSession.Stops[m.pendingSession.Index].Path != path) {
+		// A session that cannot be adopted by this render (a
+		// history restore is already in flight, or it names a
+		// different document) is dropped, not retried on every
+		// render.
+		m.pendingSession = nil
+	}
+	if m.pendingSession != nil {
+		// Resume start (design B11): adopt the saved history stack
+		// wholesale, and restore the current stop through the usual
+		// restore path below.
+		sess := m.pendingSession
+		m.pendingSession = nil
+		m.hist = m.hist[:0]
+		for _, stop := range sess.Stops {
+			m.hist = append(m.hist, histEntry{
+				path: stop.Path, note: stop.Note, yoff: stop.Yoff, sel: stop.Sel, anchor: stop.Anchor,
+			})
+		}
+		m.histIdx = sess.Index
+		m.trimHistory()
+		cur := m.hist[m.histIdx]
+		m.pendingRestore = &cur
+	} else if m.pendingRestore == nil && !(path == "" && m.renderedPath == "") {
 		switch {
 		case m.histIdx < 0:
 			m.hist = []histEntry{{path: path, note: note}}
@@ -290,6 +322,9 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 		// their scroll offset.
 		m.viewport.SetYOffset(0)
 	}
+
+	// The rendered state is settled: persist the session (B11).
+	m.saveSession()
 }
 
 func linksEqual(a, b []docLink) bool {
@@ -573,6 +608,7 @@ func (m *pagerModel) jumpToAnchor(slug string) (tea.Cmd, bool) {
 	m.selIdx = -1
 	m.refreshContent()
 	m.viewport.SetYOffset(line)
+	m.saveSession()
 	return nil, true
 }
 
@@ -600,6 +636,7 @@ func (m *pagerModel) historyMove(dir int) (tea.Cmd, bool) {
 		}
 		m.refreshContent()
 		m.viewport.SetYOffset(e.yoff)
+		m.saveSession()
 		return nil, true
 	}
 	restore := e

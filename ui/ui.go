@@ -149,6 +149,30 @@ func newModel(cfg Config, content string) tea.Model {
 		return m
 	}
 
+	// Resume start (design B11): with no file argument and the
+	// resume switch on, reopen the saved session where it left
+	// off instead of the file browser. The pager adopts the saved
+	// history stack on its first render.
+	if path == "" && cfg.Resume && cfg.StateFile != "" {
+		if sess := loadSession(cfg.StateFile); sess != nil {
+			cur := sess.Stops[sess.Index]
+			if data, err := os.ReadFile(cur.Path); err == nil {
+				cwd, _ := os.Getwd()
+				m.state = stateShowDocument
+				m.pager.currentDocument = markdown{
+					localPath: cur.Path,
+					Note:      stripAbsolutePath(cur.Path, cwd),
+					Body:      string(utils.RemoveFrontmatter(data)),
+				}
+				if info, err := os.Stat(cur.Path); err == nil {
+					m.pager.currentDocument.Modtime = info.ModTime()
+				}
+				m.pager.pendingSession = sess
+				return m
+			}
+		}
+	}
+
 	if path == "" {
 		path = "."
 	}

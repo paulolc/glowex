@@ -22,6 +22,15 @@ type Config struct {
 	// (design B6); values below 1 select the default of 100.
 	HistorySize int
 
+	// Resume reopens the previous session on a start with no file
+	// argument (design B11); false opens the file browser instead.
+	Resume bool
+
+	// StateFile is where the session state is persisted (design
+	// B11); empty disables persistence. Set by main, not by the
+	// user.
+	StateFile string
+
 	// For debugging the UI
 	GlamourEnabled bool `env:"GLOW_ENABLE_GLAMOUR" envDefault:"true"`
 }

@@ -27,6 +27,8 @@ all: false
 implicit_links: true
 # maximum number of back/forward history stops in the pager
 history_size: 100
+# resume the previous session (full history) when starting without a file argument
+resume: true
 `
 
 var configCmd = &cobra.Command{
