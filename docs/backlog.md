@@ -10,6 +10,59 @@ values: `proposed` (described, awaiting refinement), `noted`
 (one line, not yet described), `designed`, `in progress`,
 `done`.
 
+## Contents
+
+Still to be implemented:
+
+- **B2 — Collapsible sections:** fold a heading's section down
+  to its heading line, and unfold it again.
+- **B7 — Form widgets:** interactive form controls rendered in
+  the page.
+  - **B7.1 — Checkboxes:** toggleable checkmark boxes.
+  - **B7.2 — Option circles:** radio buttons, one of a group.
+  - **B7.3 — Text inputs:** editable text fields.
+  - **B7.4 — Buttons:** pressable buttons that do something.
+  - **B7.5 — Dropdowns:** select one value from a list.
+- **B8 — Sidenotes:** Tufte-style margin notes, from footnote
+  syntax — which also makes footnotes work at all.
+- **B10 — Source copy:** copy a selection's Markdown source
+  rather than its rendering (parked, low priority).
+- **B12 — Breadcrumb bar:** a frozen bar showing the header
+  path of the text currently visible.
+- **B15 — In-page search:** `/` finds text in the rendered
+  page, highlights every occurrence, `n`/`N` move between them.
+- **B16 — Save As:** write the current page to a file, as
+  source Markdown or as rendered text.
+- **B17 — SSH serve mode:** glowex as a browse-only shell,
+  served over SSH against a document root.
+- **B18 — Rename glowex:** pick a new name (gloss, memex,
+  xyzzy, …); a rename is breaking and lands as v2.0.0.
+- **Also noted:** one-line undescribed items carried from the
+  mdh plan (link-catalog diagnostics, `--root` confinement,
+  broken-link styling, `--ascii`, `mdh.style`, `mdhed`).
+
+Already implemented:
+
+- **B1 — TOC side panel:** the headings tree in the left
+  margin or over the text, the visible section highlighted
+  (v1.9.0).
+- **B3 — Web loading:** http(s) links load in the pager, HTML
+  converted by an external program; a URL argument opens the
+  pager the same way (v1.8.0; URL argument v1.9.0).
+- **B4 — Indented sections:** headings and their bodies
+  indented by level, at the renderer layer (v1.2.0).
+- **B5 — Out-of-place links:** reference definitions make
+  their labels linkable text where they are defined (v1.6.0).
+- **B6 — Anchor history:** intra-page anchor jumps are
+  history stops; Esc is Previous; `history_size` configurable
+  (v1.4.0).
+- **B9 — Horizontal panning:** the whole text area pans
+  sideways, `less -S` style (v1.7.0).
+- **B11 — Session resume:** a no-argument start resumes the
+  previous session's full history stack (v1.4.1).
+- **B14 — Mermaid diagrams:** rendered to text by an external
+  mermaid-to-text program (v1.5.0).
+
 ## Still to be implemented
 
 ### Open items for discussion
@@ -436,7 +489,8 @@ a name and orders it.
 
 ### B1 — Table of contents: the side panel (B13 merged into this item)
 
-Status: done (v1.9.0, Dec 9, 2026). B13 merged into B1 by
+Status: done (v1.9.0, Dec 9, 2026; navbar refinements in
+v1.9.1, same day). B13 merged into B1 by
 Paulo, Dec 9, 2026; the panel's behaviour and all its
 refinement questions were settled the same day, Paulo
 accepting Ada's recommendations.
@@ -502,6 +556,44 @@ by slug, so duplicate headings each land on their own
 instance. Long titles truncate plainly at the panel's edge;
 there are no heading numbers. There is no `glowex toc` CLI
 form.
+
+Refinements delivered in v1.9.1 (Paulo, Dec 9, 2026;
+discussed and settled the same day, implemented the same
+day):
+
+1. With no link selected, Left enters the navbar. The Left
+   chain becomes: same-line link move → enter the navbar →
+   pan; Left therefore pans only in documents with no headings
+   (Right keeps its fall-through to pan, so keyboard panning
+   survives). Left on the collapsed strip expands it (overlay)
+   and enters it — the strip is no longer click-only.
+2. Entering the navbar places the walk selection on the
+   current visible section's entry. The current-section
+   highlight and the walk selection remain distinct marks; the
+   highlight is white, bold and underlined (Paulo's styling,
+   replacing v1.9.0's bold-only), the selection reverse video;
+   where they coincide the selection style shows.
+3. Jumps land title-first: the heading's own line becomes the
+   first visible line. Fixed in the shared jump machinery, so
+   navbar follows and in-text anchor follows (B6) alike land
+   on the title; B6's already-at-the-top no-op check uses the
+   same line.
+4. The navbar is boxed: a light single-line border on all
+   four sides, full viewport height and the panel's width,
+   drawn inside the panel's width in margin mode (content
+   width becomes panel width − 4). Entry text is padded 1 cell
+   from the edges on every side, inside the border.
+5. The collapsed navbar is a 3-wide box (borders included)
+   with a single ASCII `>` on the vertically middle row; it
+   always takes its 3 columns, from the margin when there is
+   one and the rest from the text. The `>` is styled as a
+   link; clicking the strip still expands the panel.
+6. Exiting the navbar restores the text selection that was
+   current when it was entered, exactly (or no selection, if
+   none was). Restoring exits: Right, and Esc-dismiss in
+   overlay mode. Following an entry and clicking the text do
+   not restore — the first is a navigation, the second does
+   its own work.
 
 ### B3 — http/s links: load web pages in the pager, HTML converted to Markdown
 

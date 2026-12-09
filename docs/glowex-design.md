@@ -1035,6 +1035,94 @@ The release is glowex 1.9.0 (a new capability is a MINOR bump).
 The source default of the `Version` variable in `main.go` is
 `1.9.0`. No git tag is created before acceptance.
 
+## v1.9.1 — Navbar refinements (backlog B1)
+
+Six refinements to the v1.9.0 panel, settled with Paulo on
+Dec 9, 2026 after his first hands-on use.
+
+The Left chain is now: same-line link move → enter the navbar
+→ pan. With no link selected, Left enters the panel instead of
+panning; it pans only in documents with no headings (Right
+keeps its fall-through to pan, so keyboard panning survives).
+Entry also works in a document with no links at all, and Left
+on the collapsed strip expands it — in overlay mode where the
+margin cannot hold it — and enters it: the strip is no longer
+click-only. Entering by any keyboard path remembers the text
+selection current at that moment and lands the walk selection
+on the current visible section's entry (the first entry when
+the view precedes every heading), where v1.9.0 landed on the
+entry nearest the link's row.
+
+The current section's highlight is no longer bold alone: it
+is white (colour 255, the colour Paulo's stylesheet gives
+links), bold and underlined. The walk selection stays reverse
+video; where the two marks coincide the selection style
+shows, and the white-bold-underline mark reappears when the
+selection moves off. Exiting the panel restores the
+remembered text selection exactly — including there having
+been none, where v1.9.0 selected the nearest link on the
+entry's row. The restoring exits are Right and Esc-dismiss in
+overlay mode; following an entry (a navigation) and clicking
+the text do not restore. In margin mode Esc with the walk in
+the panel remains history Previous.
+
+Jumps land title-first. v1.9.0 located each heading by the
+first occurrence of its text in the rendered plain text, and
+a section's opening paragraph often names the subsections
+below it — in `showcase.md`, "Installation" and
+"Configuration" are both mentioned in Getting Started's first
+paragraph — so the anchor and the panel entry resolved to
+that prose line and the jump landed in the section text, the
+title nowhere on screen. `buildLinkBuild` now locates
+headings with `findHeading`, which prefers a match that
+stands as its line's whole content behind nothing but the
+indent and the markdown `#` prefix (a heading as glamour
+renders it), then a match at such a line start, then the
+first match of any kind. Navbar follows and in-text anchor
+follows share the machinery, so both land on the title, and
+B6's already-at-the-top no-op check compares against the
+same line.
+
+The panel is boxed: a light single-line border on all four
+sides, full viewport height and the panel's width, drawn
+inside the panel's width in margin mode (the text layout is
+unchanged; the entry area is panel width − 4). Entry text is
+padded one cell from the edges on every side inside the
+border — a blank row under the top border and above the
+bottom one — so the panel shows viewport height − 4 entry
+rows, and its scrolling keeps the highlighted and selected
+entries visible within that inner area. A panel under 5 cells
+wide cannot hold a box and shows entries on every row, as
+before. The collapsed strip is now a 3-wide box of the same
+kind, full height, carrying a single ASCII `>` — styled as a
+link, in the same white-bold-underline — on the vertically
+middle row; it always takes its 3 columns, from the margin
+when there is one and the rest from the text, and the walk's
+occlusion follows it. Clicking it still expands the panel.
+
+Tests: `ui/toc191_test.go` (the Left chain — no-selection
+entry, entry in a link-less document, strip entry, panning in
+a heading-less document, Right's pan fall-through intact;
+entry landing on the current section, the selection covering
+the current-section style and uncovering it on moving off;
+heading lines resolving to the titles in a document whose
+prose names its subsections first, navbar and anchor follows
+landing title-first, and the repeated jump staying a no-op;
+the overlay box's borders and padding; the strip `>`'s link
+style; restore on Right and on Esc-dismiss, no restore on
+follow, Esc with the walk in the text leaving its selection
+untouched, and margin-mode Esc in the panel remaining history
+Previous), with the v1.9.0 tests in `ui/toc_test.go` updated
+to the new contract (strip width and shape, the entry rows'
+offset inside the box, the current-section style, entry
+landing on the current section, and the panel's visible-row
+count).
+
+The release is glowex 1.9.1 (a refinement of an existing
+capability is a PATCH bump). The source default of the
+`Version` variable in `main.go` is `1.9.1`. No git tag is
+created before acceptance.
+
 ## Commands
 
 ```
