@@ -116,22 +116,26 @@ func (e *BaseElement) Render(w io.Writer, ctx RenderContext) error {
 }
 
 func (e *BaseElement) doRender(w io.Writer, st1, st2 StylePrimitive) error {
+	if err := e.doRenderEnter(w, st1, st2); err != nil {
+		return err
+	}
+	e.doRenderExit(w, st1, st2)
+	return nil
+}
+
+// doRenderEnter renders the opening half of a BaseElement: the prefixes
+// and the token. Elements whose children render after them (list items)
+// use it on entry and defer the closing half to their exit, so that the
+// suffixes land after the children instead of immediately after the
+// prefix.
+func (e *BaseElement) doRenderEnter(w io.Writer, st1, st2 StylePrimitive) error {
 	_, _ = renderText(w, st1, e.Prefix)
-	defer func() {
-		_, _ = renderText(w, st1, e.Suffix)
-	}()
 
-	// render unstyled prefix/suffix
+	// render unstyled prefix
 	_, _ = renderText(w, st1, st2.BlockPrefix)
-	defer func() {
-		_, _ = renderText(w, st1, st2.BlockSuffix)
-	}()
 
-	// render styled prefix/suffix
+	// render styled prefix
 	_, _ = renderText(w, st2, st2.Prefix)
-	defer func() {
-		_, _ = renderText(w, st2, st2.Suffix)
-	}()
 
 	s := e.Token
 	if len(st2.Format) > 0 {
@@ -142,6 +146,35 @@ func (e *BaseElement) doRender(w io.Writer, st1, st2 StylePrimitive) error {
 		}
 	}
 	_, _ = renderText(w, st2, escapeReplacer.Replace(s))
+	return nil
+}
+
+// doRenderExit renders the closing half of a BaseElement: the suffixes,
+// in the order the original deferred calls fired (styled suffix, block
+// suffix, element suffix).
+func (e *BaseElement) doRenderExit(w io.Writer, st1, st2 StylePrimitive) {
+	// render styled suffix
+	_, _ = renderText(w, st2, st2.Suffix)
+
+	// render unstyled suffix
+	_, _ = renderText(w, st1, st2.BlockSuffix)
+
+	_, _ = renderText(w, st1, e.Suffix)
+}
+
+// RenderEnter renders the opening half of the element, for elements
+// whose children are rendered by the walk after them; pair it with
+// [BaseElement.RenderExit] at the element's exit.
+func (e *BaseElement) RenderEnter(w io.Writer, ctx RenderContext) error {
+	bs := ctx.blockStack
+	return e.doRenderEnter(w, bs.Current().Style.StylePrimitive, bs.With(e.Style))
+}
+
+// RenderExit renders the closing half of the element opened with
+// [BaseElement.RenderEnter].
+func (e *BaseElement) RenderExit(w io.Writer, ctx RenderContext) error {
+	bs := ctx.blockStack
+	e.doRenderExit(w, bs.Current().Style.StylePrimitive, bs.With(e.Style))
 	return nil
 }
 

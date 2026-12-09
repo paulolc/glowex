@@ -1,6 +1,7 @@
 package ansi
 
 import (
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
@@ -22,8 +23,9 @@ type LinkFragment struct {
 // fragments that locate its visible text. Entries appear in document order.
 // Fragments of the same destination that are separated only by spaces (for
 // example a link's text and its printed destination, or the pieces of a
-// link wrapped across lines) belong to one entry; two adjacent links to the
-// same destination can therefore share an entry.
+// link wrapped across lines) belong to one entry, as do the pieces of a
+// link wrapped inside a table cell or a blockquote; two adjacent links to
+// the same destination can therefore share an entry.
 type Link struct {
 	// Destination is the link's URL, resolved against the renderer's base
 	// URL.
@@ -52,6 +54,16 @@ type openSpan struct {
 // writers close and re-open hyperlinks around wrapped lines, a link that
 // spans several lines yields several regions of the same destination, which
 // are merged into one entry as long as only spaces separate them.
+//
+// Two further continuation shapes are recognised, both on the line
+// immediately after the previous fragment's line: a fragment that starts
+// in the same column as the previous one (a link wrapped inside a table
+// cell, where the rest of the row intervenes in the output), and a
+// fragment separated from the previous one only by non-alphanumeric
+// characters (a link wrapped inside a blockquote, where the quote's
+// indent token intervenes). Both widen the ambiguity the space rule
+// already accepts: two distinct links to the same destination can share
+// an entry when they sit in those positions.
 type linkScanner struct {
 	links []*Link
 	stack []openSpan
@@ -62,6 +74,14 @@ type linkScanner struct {
 	// same link.
 	lastTarget *Link
 	gapClean   bool
+
+	// lastEndLine and lastStartCol locate the most recently closed
+	// span's fragment, and gapAlnum records whether a letter or digit
+	// has been written since that close. Together they recognise the
+	// table-cell and blockquote continuations described above.
+	lastEndLine  int
+	lastStartCol int
+	gapAlnum     bool
 
 	line int
 	col  int
@@ -74,7 +94,7 @@ func (sc *linkScanner) openLink(url string) {
 		sc.push(url, sc.newLink(url))
 		return
 	}
-	if sc.lastTarget != nil && sc.gapClean && sc.lastTarget.Destination == url {
+	if sc.lastTarget != nil && sc.lastTarget.Destination == url && sc.continuesLast() {
 		// The same link re-opened: a wrapped line, or the link's
 		// printed destination right after its text. Continue the
 		// entry.
@@ -82,6 +102,22 @@ func (sc *linkScanner) openLink(url string) {
 		return
 	}
 	sc.push(url, sc.newLink(url))
+}
+
+// continuesLast reports whether a hyperlink opening at the scanner's
+// current position continues the most recently closed span rather than
+// starting a new link.
+func (sc *linkScanner) continuesLast() bool {
+	if sc.gapClean {
+		return true
+	}
+	if sc.line != sc.lastEndLine+1 {
+		return false
+	}
+	// A table-cell wrap: the continuation starts in the same column as
+	// the previous fragment. A blockquote wrap: nothing alphanumeric
+	// intervenes, only the quote's indent token and spaces.
+	return sc.col == sc.lastStartCol || !sc.gapAlnum
 }
 
 func (sc *linkScanner) newLink(url string) *Link {
@@ -116,6 +152,9 @@ func (sc *linkScanner) closeLink() {
 	}
 	sc.lastTarget = span.target
 	sc.gapClean = true
+	sc.lastEndLine = span.startLine
+	sc.lastStartCol = span.startCol
+	sc.gapAlnum = false
 }
 
 func (sc *linkScanner) newline() {
@@ -137,6 +176,9 @@ func (sc *linkScanner) visible(s string, size int) {
 		// Any visible cell that is not a space ends the chance of the
 		// next hyperlink continuing the last one.
 		sc.gapClean = false
+	}
+	if r, _ := utf8.DecodeRuneInString(s[:size]); unicode.IsLetter(r) || unicode.IsDigit(r) {
+		sc.gapAlnum = true
 	}
 	sc.col += ansi.StringWidth(s[:size])
 }

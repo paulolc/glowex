@@ -1007,3 +1007,103 @@ func FuzzForkData(f *testing.F) {
 		}
 	})
 }
+
+// TestBlockquoteInSectionKeepsSingleBar pins the blockquote's indent
+// token against the section indentation: inside a section, the quote
+// must be indented with spaces and keep exactly one bar per line, and
+// its lines must fit the wrap width. Folding the section indent into
+// the blockquote style's indent repeated the bar once per section
+// column and pushed the wrapped text past the column width.
+func TestBlockquoteInSectionKeepsSingleBar(t *testing.T) {
+	r, err := NewTermRenderer(
+		WithStandardStyle(styles.DarkStyle),
+		WithWordWrap(80),
+		WithSectionIndentation(0),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	md := "## Section\n\n" +
+		"> A plain blockquote with a reasonably long line of text that must wrap at the column width more than once to test where the wrapped fragments land.\n\n" +
+		"> **Study notes**\n" +
+		"> - The first item of a list inside the quote, with enough text to wrap at the column width at least once over.\n" +
+		"> - The second item is short.\n"
+	b, err := r.Render(md)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := visibleLines(t, b)
+	quoteLines := 0
+	for _, l := range lines {
+		if n := strings.Count(l, "│"); n > 1 {
+			t.Errorf("line has %d quote bars, want at most 1: %q", n, l)
+		}
+		if strings.Contains(l, "│") {
+			quoteLines++
+			// 2 document margin + 4 H2 body indent, then the bar.
+			if got := leadingSpaces(l); got != 6 {
+				t.Errorf("quote line starts at %d spaces, want 6: %q", got, l)
+			}
+		}
+		if w := len([]rune(l)); w > 80 {
+			t.Errorf("line exceeds the wrap width: %d cells: %q", w, l)
+		}
+	}
+	if quoteLines < 4 {
+		t.Fatalf("expected several quote lines, got %d in:\n%s", quoteLines, b)
+	}
+}
+
+// TestItemBlockSuffixAfterContent pins the list-item block suffix to
+// the end of the item: with a style that sets block_suffix "\n" on item
+// and enumeration, items are separated by a blank line, and the suffix
+// does not appear between the bullet and the item's text (which is
+// where a leaf-style render on entry used to put it).
+func TestItemBlockSuffixAfterContent(t *testing.T) {
+	style := []byte(`{
+		"document": {"margin": 0},
+		"item": {"prefix": "• ", "block_suffix": "\n"},
+		"enumeration": {"prefix": ". ", "block_suffix": "\n"}
+	}`)
+	r, err := NewTermRenderer(
+		WithStylesFromJSONBytes(style),
+		WithWordWrap(80),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := r.Render("- one\n- two\n- three\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// itemLines returns the visible lines with leading and trailing
+	// blank lines dropped: the last item's suffix and the list's own
+	// trailing spacing are both legitimate blank lines at the end.
+	itemLines := func(b string) []string {
+		var got []string
+		for _, l := range visibleLines(t, b) {
+			if strings.TrimSpace(l) != "" || len(got) > 0 {
+				got = append(got, l)
+			}
+		}
+		for len(got) > 0 && got[len(got)-1] == "" {
+			got = got[:len(got)-1]
+		}
+		return got
+	}
+
+	want := []string{"• one", "", "• two", "", "• three"}
+	if got := itemLines(b); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("unordered list: got %q, want %q", got, want)
+	}
+
+	b, err = r.Render("1. one\n2. two\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = []string{"1. one", "", "2. two"}
+	if got := itemLines(b); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("ordered list: got %q, want %q", got, want)
+	}
+}

@@ -96,13 +96,17 @@ func (tr *ANSIRenderer) NewElement(node ast.Node, source []byte) Element {
 	// Blockquote
 	case ast.KindBlockquote:
 		s := cascadeStyle(ctx.blockStack.Current().Style, ctx.options.Styles.BlockQuote, false)
-		if isTopLevel(node) {
-			s.Indent = addStyleIndent(s.Indent, ctx.sectionIndent())
-		}
 		e := &BlockElement{
 			Block:  &bytes.Buffer{},
 			Style:  s,
 			Margin: true,
+		}
+		if isTopLevel(node) {
+			// The section indent is carried on the element, not folded
+			// into the style's indent: the style's indent is a count of
+			// indent tokens (the quote bar), so folding would repeat
+			// the bar once per section column.
+			e.SectionIndent = int(ctx.sectionIndent())
 		}
 		return Element{
 			Entering: "\n",
@@ -133,9 +137,6 @@ func (tr *ANSIRenderer) NewElement(node ast.Node, source []byte) Element {
 			// on top of which the per-level nesting indent applies
 			// unchanged.
 			s.Indent = addStyleIndent(s.Indent, uint(max(ctx.options.ListBaseIndent, 0)))
-			if isTopLevel(node) {
-				s.Indent = addStyleIndent(s.Indent, ctx.sectionIndent())
-			}
 		}
 
 		e := &BlockElement{
@@ -143,6 +144,9 @@ func (tr *ANSIRenderer) NewElement(node ast.Node, source []byte) Element {
 			Style:   cascadeStyle(ctx.blockStack.Current().Style, s, false),
 			Margin:  true,
 			Newline: true,
+		}
+		if !nested && isTopLevel(node) {
+			e.SectionIndent = int(ctx.sectionIndent())
 		}
 		return Element{
 			Entering: "\n",
@@ -188,6 +192,10 @@ func (tr *ANSIRenderer) NewElement(node ast.Node, source []byte) Element {
 		return Element{
 			Exiting: post,
 			Renderer: &ItemElement{
+				IsOrdered:   node.Parent().(*ast.List).IsOrdered(),
+				Enumeration: e,
+			},
+			Finisher: &ItemElement{
 				IsOrdered:   node.Parent().(*ast.List).IsOrdered(),
 				Enumeration: e,
 			},
@@ -492,14 +500,14 @@ func (tr *ANSIRenderer) NewElement(node ast.Node, source []byte) Element {
 	// Definition Lists
 	case astext.KindDefinitionList:
 		s := cascadeStyle(ctx.blockStack.Current().Style, ctx.options.Styles.DefinitionList, false)
-		if isTopLevel(node) {
-			s.Indent = addStyleIndent(s.Indent, ctx.sectionIndent())
-		}
 		e := &BlockElement{
 			Block:   &bytes.Buffer{},
 			Style:   s,
 			Margin:  true,
 			Newline: true,
+		}
+		if isTopLevel(node) {
+			e.SectionIndent = int(ctx.sectionIndent())
 		}
 		return Element{
 			Renderer: e,

@@ -34,10 +34,12 @@ func (s BlockStack) Indent() uint {
 	var i uint
 
 	for _, v := range s {
-		if v.Style.Indent == nil {
-			continue
+		if v.Style.Indent != nil {
+			i += *v.Style.Indent
 		}
-		i += *v.Style.Indent
+		if v.SectionIndent > 0 {
+			i += uint(v.SectionIndent)
+		}
 	}
 
 	return i

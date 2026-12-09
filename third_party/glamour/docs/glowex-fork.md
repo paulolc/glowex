@@ -16,6 +16,27 @@ with the surrounding text column and replaces the uniform section indent with
 the hanging heading/body scheme documented below. No git tag is created for
 v2.2.1; the version is declared in this document and the release notes only.
 
+**v2.2.2** is a fix release for glowex v1.2.2, with no new options:
+
+- A blockquote inside a section repeated its indent token (the bar) once
+  per section column and its wrapped lines overflowed the column: the
+  section indent was folded into the blockquote style's indent, which is
+  a count of tokens. Container blocks (blockquote, list, definition
+  list) now carry the section indent separately and apply it as spaces
+  around the block's own margin writer, charged in the width budget.
+- A list item's or enumeration's `block_suffix` fired on entry,
+  immediately after the bullet, because items rendered through the leaf
+  element path. Items now render in enter/exit halves like container
+  elements, so the suffix lands after the item's content.
+- The link map split a link wrapped inside a table cell or a blockquote
+  into two entries, because the rest of the row (or the quote's bar)
+  intervenes between its OSC 8 regions. The scanner now also continues
+  an entry when the next fragment opens on the immediately following
+  line and either starts in the same column as the previous fragment or
+  is separated from it only by non-alphanumeric characters. This widens
+  the documented ambiguity: two distinct links to the same destination
+  in those positions can share an entry.
+
 Contents:
 
 1. [Options](#options)

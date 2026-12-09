@@ -463,6 +463,40 @@ the `Version` variable in `main.go` is `1.2.1`, so a build from source
 reports `glowex version 1.2.1`; release tooling may still override the
 value via ldflags. No git tag is created before acceptance.
 
+## v1.2.2 fix round
+
+Four defects found against v1.2.1, fixed without behaviour changes
+elsewhere. The vendored fork is refreshed to v2.2.2 (see the fork's
+`docs/glowex-fork.md` for its three fixes); the fourth fix is the
+pager's own.
+
+- **Width-0 initial render.** A document loaded directly from the
+  command line could stay rendered at terminal width 0 — first segment
+  unwrapped and clipped, continuation segments wrapped at one column —
+  when the initial render, issued before the first size message,
+  finished after the correctly-sized render it raced. Renders are
+  asynchronous and can land out of order, so `contentRenderedMsg` now
+  carries the viewport width it was rendered for, and the pager drops
+  a result whose width no longer matches its viewport; the size
+  message that set the current width has already issued the fresh
+  render that supersedes it.
+- **Blockquote bars (fork).** A blockquote inside a section repeated
+  its bar once per section column and its lines overflowed the column;
+  container blocks now apply the section indent as spaces.
+- **List-item `block_suffix` (fork).** The item style's block suffix
+  fired immediately after the bullet; items now render in enter/exit
+  halves, so it lands after the item's content.
+- **Wrapped-link highlight (fork).** A link wrapped inside a table
+  cell or a blockquote was two link-map entries — two walk stops, each
+  highlighting only its own fragment; the link-map scanner now merges
+  those fragments into one entry.
+
+The release is glowex 1.2.2 (semantic versioning). The source default
+of the `Version` variable in `main.go` is `1.2.2`, so a build from
+source reports `glowex version 1.2.2`; release tooling may still
+override the value via ldflags. No git tag is created before
+acceptance.
+
 ## Commands
 
 ```
