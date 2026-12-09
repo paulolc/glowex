@@ -50,11 +50,6 @@ at the backlog item it belongs to.
   (endnotes)? How long may a note be, and how do colliding notes
   stack? Do markers join the link walk, and what does following one
   do? How do sidenotes share the margin with `max-indent`?
-- **B9 (scrollable code blocks):** which blocks qualify — code
-  only, or box diagrams too? How is a block focused and unfocused,
-  and which keys pan? Is the pan offset remembered per block? What
-  does the overflow indicator look like? How do links inside a
-  panned block behave?
 - **B12 (breadcrumb bar):** does it take a row from the viewport
   or overlay it? Separator and level markers? Truncation when the
   path is long — drop the highest levels first? Configurable
@@ -69,6 +64,17 @@ at the backlog item it belongs to.
   for next/previous (`n`/`N`)? Case rule — exact, insensitive,
   or smart-case? Does the search persist across documents?
   Wrap-around at the ends? Do jumps join the history?
+- **B16 (Save As):** the key (Ctrl+S is eaten by terminal flow
+  control on many terminals — a plain key?)? Dialog form — one
+  input with a form toggle, or two steps? Default file names
+  per form? Overwrite — confirm, refuse, or rename? Rendered
+  text: line padding and the centring margin trimmed?
+- **B17 (SSH-served glowex):** built-in server or a login shell
+  under the system sshd? With no authentication, how is the
+  exposure bounded (connection limits, logging)? One served
+  root, or per-user roots when authenticated? In a served
+  session, are resume state, Save As and OS-opener links all
+  disabled?
 
 ### B1 — Table of contents
 
@@ -248,35 +254,6 @@ and what following one does (highlight the note? jump in fallback
 mode only?); interaction with `max-indent`, which already competes
 for the same margin space.
 
-### B9 — Scrollable code blocks past the terminal limit
-
-Status: proposed.
-
-Code and preformatted blocks are never wrapped and never clipped at
-the column (settled rule); they run to the terminal's right edge —
-and are hard-clipped there. A line longer than the terminal is
-therefore cut off, and its overflow cannot be read at all. This
-item makes such a block horizontally scrollable: when a block
-contains lines wider than the space available to it (terminal width
-minus the centred margin), the block can be panned sideways to
-reveal the rest of its lines, with an indicator showing that more
-content exists off the right edge (and, once panned, off the left).
-
-Working description: panning is per block, not global — the prose
-around the block does not move. The block gains focus deliberately
-(a key or a click while the view is on the block), arrow keys pan
-while it holds focus, and focus leaves as deliberately as it came;
-vertical scrolling remains the pager's throughout.
-
-To refine: which blocks qualify — fenced/indented code only, or
-also box-diagram preformatted paragraphs (which have the same
-overflow and more readers)? How focus is entered and left, and
-which keys pan; whether the horizontal offset is remembered per
-block across scrolling and history; the overflow indicator's form;
-the interaction with links inside code blocks (implicit links are
-matched there — panning moves their screen cells, so hit-testing
-and the walk must account for the offset).
-
 ### B10 — Source copy for a selection
 
 Status: noted — low priority (Paulo, Dec 8, 2026).
@@ -397,6 +374,85 @@ history Previous, so the dialog's modal keys need care);
 interaction with the link walk and the text selection (does
 starting a search clear a selection? does following a link
 keep the highlights?).
+
+### B16 — Save As: save the page as source Markdown or rendered text
+
+Status: proposed (Paulo, Dec 9, 2026).
+
+A Save As dialog writes the current document to a file the user
+names, in one of two forms: the source Markdown, or the rendered
+text — the document as the reader sees it, styling stripped.
+
+Working description: a key opens the dialog; it asks for the
+destination path and the form (source or rendered), with a
+sensible default name for each (the document's own file name for
+source; the same name with a `.txt` extension for rendered). A
+successful write is confirmed in the status bar. Source form
+writes the Markdown the pager rendered — for a local file, its
+content as read; for piped input, the piped text. Rendered form
+writes the whole rendered document (not only the visible page)
+as plain text at the render width in effect: no escape
+sequences, no styling. If B3 lands, a remote document's source
+form is its fetched (and, for HTML, converted) Markdown.
+
+To refine: the key (Ctrl+S is the convention but is eaten by
+terminal flow control unless the terminal disables it — a plain
+key instead?); the dialog's form (a bottom input line like
+B15's search, with a key toggling source/rendered, or a
+two-step choice then path?); the exact defaults (directory —
+the document's own, or the working directory? — and the
+rendered name's extension); overwrite behaviour (ask, refuse,
+or write a numbered backup?); the rendered text's finish
+(trailing padding spaces trimmed per line, the centring margin
+removed — presumably both, so the file reads as the page does);
+whether the dialog is available only in the document view or
+also on a file selected in the browser view.
+
+### B17 — glowex served over SSH as a browse-only shell
+
+Status: proposed (Paulo, Dec 9, 2026).
+
+glowex can be used as a shell: served over SSH, a connection
+lands directly in the glowex browser over a served document
+root — browse and read, nothing else. The session is not a
+shell: no command execution, no file transfer, no writes; the
+only program a connection can run is glowex, confined to the
+served root. Authentication is optional: the service can run
+with no authentication at all (public read-only browsing) or
+with the usual SSH mechanisms when the collection is private.
+
+Working description: glowex gains a serve mode (e.g.
+`glowex serve --root <dir> --addr :<port>`) running an SSH
+server whose only session is the browser/pager over the root.
+Confinement is the `--root` idea from the noted list, made
+load-bearing: navigation cannot leave the root, links pointing
+outside it do not resolve, and hand-offs to the OS opener
+(http(s)/mailto) are inert in a served session — there is no
+local browser on the server side. The server refuses every
+other channel: no shell, no exec, no sftp/scp, no port
+forwarding. The served session is read-only — if B16 (Save As)
+lands, a remote session must not write to the server's disk.
+Two implementation routes: a built-in server in glowex (the
+Charm ecosystem's wish library serves bubbletea programs over
+SSH, and glowex is a bubbletea program — the natural fit; one
+binary, and no-auth becomes a config switch), or glowex as a
+user's login shell under the system sshd (a ForceCommand —
+reuses the system's authentication and auditing, but no-auth
+public access is not something sshd offers).
+
+To refine: the route (built-in vs sshd login shell); the
+no-auth surface — an anonymous session is identified by
+nothing, so what bounds it (connection and rate limits,
+session count, idle timeout?) and what is logged (connections,
+documents read?); the served root's configuration, and whether
+one server can serve several roots (per port, or per user when
+authenticated); the start state (the file browser at the root,
+or a configured start document); session resume (B11) in served
+mode — an anonymous reader presumably leaves no on-disk state;
+terminal sizing and resize over SSH; whether the operator can
+restrict which documents under the root are served (hidden
+files, symlinks pointing out of the root — confinement must
+resolve them, not trust the path text).
 
 ### Also noted (from the mdh plan; one line each, undescribed)
 
@@ -531,6 +587,62 @@ Added at implementation (Paulo, Dec 8, 2026): Esc is history
 Previous — it loads the previous stop, and at the oldest stop it
 returns to the file listing. The status bar shows "ESC - Previous"
 in place of the Shift+←/→ hint (the bindings remain).
+
+### B9 — Horizontal scrolling of the whole text area (`less -S`)
+
+Status: done (v1.7.0, Dec 9, 2026).
+
+Code and preformatted blocks are never wrapped and never clipped
+at the column (settled rule); they run to the terminal's right
+edge — and are hard-clipped there. A line longer than the
+terminal is therefore cut off, and its overflow cannot be read
+at all. This item makes the text area horizontally scrollable,
+the way `less -S` chops long lines and shifts the whole view: a
+single horizontal offset for the document view, applied to
+every rendered line. There is no per-block focus — all blocks
+qualify by construction: code blocks, preformatted paragraphs
+and rendered Mermaid diagrams (B14's over-wide output) alike,
+and wrapped prose lines shift with everything else.
+
+Settled (Paulo, Dec 9, 2026): the Left/Right cursor keys pan,
+shared with link navigation exactly as the vertical keys are
+shared with scrolling — a press first moves the selection to an
+adjacent link when one qualifies, and pans on fall-through, the
+Down/Up pattern. Shift+wheel pans horizontally. The offset is
+per document and always remembered: across vertical scrolling,
+across history navigation (it rides the history entry), and
+across sessions (it rides the B11 session state). Panning stops
+at the widest line's end — the offset never exceeds what the
+longest line needs. All links remain fully walkable and
+clickable at any offset: the walk, the highlight, mouse
+hit-testing and text selection all compute positions with the
+offset applied.
+
+Overflow indicator: a line that continues past the right edge
+shows an indicator at its right edge. The indicator is
+configurable; the default is `" >"`.
+
+Settled in the final round (Paulo, Dec 9, 2026, accepting
+Ada's recommendations): the pan step is 8 columns per keypress,
+a config value (`pan_step`); a Shift+wheel notch pans the same
+step. The Left/Right fall-through is the selected link's own
+line only — the nearest link anywhere visible is Down/Up's
+business — and with no selection Left/Right pan rather than
+select. The offset shifts only the text area: the status bar
+stays fixed, and the B12 breadcrumb and B13 sidebar, if they
+land, stay fixed for the same reason. Each indicator overwrites
+the line's edge cells (for code lines there is no margin beyond
+the edge to sit in). The shift is uniform — the offset applies
+to every rendered line as displayed, the centred margin
+included, so prose lines move left with everything else. The
+left indicator's default is `"< "`, each side independently
+configurable, an empty value disabling that side — and a line
+counts as cut on the left only when the offset exceeds the
+line's own leading blank cells: the mark means content actually
+lost, not merely a shifted margin (Paulo's correction).
+Selecting a link outside the horizontal window auto-pans the
+minimum that reveals it; a manual pan that moves the selected
+link entirely out of the window clears the selection.
 
 ### B11 — Resume where the previous session left off
 

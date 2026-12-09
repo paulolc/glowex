@@ -776,6 +776,75 @@ The release is glowex 1.6.1 (a fix is a PATCH bump). The source
 default of the `Version` variable in `main.go` is `1.6.1`. No
 git tag is created before acceptance.
 
+## v1.7.0 — Horizontal scrolling of the whole text area (backlog B9)
+
+Code and preformatted lines are never wrapped; before this
+release they were hard-clipped at the terminal's right edge and
+their overflow could not be read at all. B9 makes the whole
+text area horizontally scrollable on the `less -S` model, as
+refined with Paulo on Dec 9, 2026: one horizontal offset per
+document, applied to every rendered line at display time.
+There is no per-block focus — code blocks, preformatted
+paragraphs and rendered Mermaid diagrams all qualify by
+construction, and wrapped prose lines shift with everything
+else. The status bar never shifts.
+
+The canonical content now keeps every line's full extent
+(`glamourRender` no longer clips), so link fragments, text
+selection and copying address true positions. The pan
+transform (`ui/pan.go`) is the last step in `refreshContent`,
+after the fragment styling: each line is shifted left by the
+offset, clipped to the viewport width, and the escape sequences
+preceding the cut are replayed in order so the SGR and OSC 8
+state at the cut point survives; when the window cuts a styled
+line's tail, the hyperlink close and a reset are appended so
+no state bleeds past the line's end.
+
+Controls and memory, as settled: the Left/Right keys are
+shared with link navigation exactly as the vertical keys are
+shared with scrolling — with a selection, a press first moves
+to the next/previous link on the selected link's line and pans
+on fall-through; with no selection, Left/Right pan (they never
+select). Shift+wheel pans by the same step (bubbletea reports
+the modifier on the wheel message). The step is 8 columns by
+default (`pan_step`). The offset is per document and always
+remembered: across vertical scrolling, in the history entry,
+and in the B11 session state; a newly opened document starts
+at 0, and the offset is clamped to the widest line's overflow.
+Selecting a link outside the horizontal window auto-pans the
+minimum that reveals its fragment, leaving room for an edge
+indicator when the fragment still fits with it; a manual pan
+that moves the selected link entirely out of the window clears
+the selection, the horizontal mirror of the vertical rule. On
+a history/session restore the remembered offset wins over a
+stored selection the (possibly narrower) window no longer
+contains; an anchor stop's arrival selection, a fresh selection
+act, still auto-pans.
+
+Overflow indicators: a line continuing past the right edge
+shows `pan_indicator_right` (default `" >"`) over its last
+visible cells; a line cut on the left shows
+`pan_indicator_left` (default `"< "`) over its first cells —
+but only when the offset exceeds that line's own leading blank
+cells, so the mark means content actually lost, not merely a
+shifted margin (Paulo's correction). An empty configured value
+disables that side; the line is still clipped.
+
+Tests: `ui/pan_test.go` (the transform with escapes intact,
+both indicators and the left mark's per-line cut rule,
+clamping, the step default, Left/Right fall-through in all
+three states, auto-pan on selection, selection clearing on a
+manual pan, shift+wheel, the offset riding history and the
+session state) and the updated
+`TestPagerCodeLinesClipAtTerminalEdge`, which now asserts the
+two-level contract — full lines in the canonical content,
+clipped lines with the indicator in the display.
+
+The release is glowex 1.7.0 (a new capability is a MINOR bump;
+the version was named by Paulo). The source default of the
+`Version` variable in `main.go` is `1.7.0`. No git tag is
+created before acceptance.
+
 ## Commands
 
 ```
