@@ -68,6 +68,11 @@ at the backlog item it belongs to.
   or overlay it? Separator and level markers? Truncation when the
   path is long — drop the highest levels first? Configurable
   on/off? Hidden for files without headings?
+- **B13 (TOC sidebar):** width — fixed, proportional, resizable?
+  The toggle key (`t`)? Auto-collapse rule — expand only the
+  current section's branch? Does the document column narrow or
+  does the sidebar overlay? Clicking a heading jumps (anchor
+  machinery)? Duplicate heading texts?
 
 ## B1 — Table of contents
 
@@ -420,6 +425,41 @@ highest levels first?); whether it is configurable (on/off, and
 the config key); behaviour for files without headings (code files:
 bar hidden?); the relation to B1's table of contents (the bar as
 the TOC's entry point — click or `t` on it?).
+
+## B13 — TOC sidebar: auto-collapsing hierarchical navigation
+
+Status: proposed (Paulo, Dec 8, 2026).
+
+A table-of-contents navigation sidebar on the left of the pager:
+the document's headings as an indented hierarchy. The tree is
+automatically collapsible — the branch containing the current
+section stays expanded while the other branches collapse — and
+the title of the section currently visible is highlighted, so the
+sidebar always shows both the document's structure and the
+reader's place in it. This settles the form question B1 left open
+(overlay vs side pane vs separate screen) in favour of the left
+sidebar, and shares its "where am I" machinery with B12's
+breadcrumb bar: the highlighted title is the deepest heading
+governing the top visible line, the same heading B12's bar ends
+at.
+
+Working description: the sidebar lists headings in document
+order, indented by level; ancestors of the current section are
+expanded, everything else is collapsed to its heading line;
+scrolling moves the highlight and re-folds the tree accordingly;
+selecting a heading in the sidebar jumps to it (the anchor-jump
+machinery, so jumps are history stops under B6).
+
+To refine: the sidebar's width (fixed columns, a proportion of
+the terminal, resizable?) and whether the document column narrows
+to make room or the sidebar overlays it; the toggle key (`t`, as
+B1 suggested?) and whether the sidebar can hold keyboard focus;
+the exact auto-collapse rule (expand the current section's
+children too, or only its ancestors?); mouse behaviour (click a
+title to jump, click a fold marker to expand/collapse manually —
+and do manual folds survive scrolling?); truncation of long
+titles; duplicate heading texts (shared with B1); behaviour in
+documents without headings.
 
 ## Also noted (from the mdh plan; one line each, undescribed)
 
