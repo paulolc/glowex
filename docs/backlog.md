@@ -679,6 +679,30 @@ v1.9.1, Dec 9, 2026; diagnosed and implemented the same day):
    are unaffected. Scope is the navbar's entries; text
    hyperlinks do not gain a hover state under this item.
 
+Refinements delivered in v1.9.3 (Paulo, Dec 9, 2026;
+implemented the same day):
+
+1. On Left, panning has priority over entering the navbar.
+   The Left chain becomes: same-line link move → pan left →
+   enter/open the navbar, the navbar reached only when the
+   pan is already at its left limit (hoff = 0). This
+   supersedes the v1.9.1 order (navbar before pan): with the
+   text panned right, Left kept entering the navbar and the
+   pan could never be undone by keyboard — Right pans only
+   rightward, so the reader was stuck at the offset. The rule
+   holds with and without a selection; Right's chain is
+   unchanged.
+2. The collapse/expand chars are not underlined: the strip's
+   `>` and the panel's `<` keep their white bold styling but
+   lose the underline the link style gave them (this amends
+   the v1.9.1/v1.9.2 styling of both chars).
+3. The `<` collapse handle moves off the box: it sits one
+   char inside the panel — in the right padding column, at
+   the vertically middle row — so the right border is an
+   unbroken `│` again. Its cell remains the collapse click
+   target (a dismissal with selection restore, as before),
+   including when the middle row is an entry row.
+
 ### B3 — http/s links: load web pages in the pager, HTML converted to Markdown
 
 Status: done (v1.8.0, Dec 9, 2026).

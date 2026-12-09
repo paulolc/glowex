@@ -1240,6 +1240,63 @@ existing capability are a PATCH bump). The source default of
 the `Version` variable in `main.go` is `1.9.2`. No git tag
 is created before acceptance.
 
+## v1.9.3 — Navbar details (backlog B1)
+
+Three refinements reported by Paulo against v1.9.2 on
+Dec 9, 2026.
+
+**Pan before panel on Left (item 1).** The Left chain is
+reordered: same-line link move → pan left → enter/open the
+navbar, the navbar reached only when the pan is at its left
+limit (`hoff == 0`). This supersedes the v1.9.1 order (navbar
+before pan): with the text panned right, Left kept entering
+the navbar and the pan could never be undone by keyboard —
+Right pans only rightward, so the reader was stuck at the
+offset. The reorder is applied at all three Left fall-through
+points in `moveLink` (no links at all, no live selection, and
+the no-link-further-left falloff); a pan the key performs
+keeps the existing B9 semantics exactly, selection pruning
+included — it merely sits earlier in the chain. Entry at the
+limit is the unchanged v1.9.1 behaviour, the collapsed strip
+included: it expands and admits the walk only once the pan is
+exhausted. Right's chain is unchanged.
+
+**The handle chars are not underlined (item 2).** The
+strip's `>` and the panel's `<` shipped styled as links —
+white, bold and underlined. They are controls, not links:
+both now carry a dedicated style, `tocHandleStyleOn` (colour
+255, bold, no underline attribute). The current section's
+entry keeps its white-bold-underline style untouched.
+
+**The `<` handle moves inside the box (item 3).** In v1.9.2
+the handle replaced the right border cell at the middle row.
+It now sits one cell inside the panel — in the right padding
+column, at the same vertically middle row — so the right
+border is an unbroken `│` again. The handle's cell remains
+the collapse click target with the v1.9.2 dismissal-and-
+selection-restore semantics, and hit-testing still tests it
+before the entry rows, so when the middle row is an entry
+row a click on that cell collapses rather than follows.
+Panels too narrow for a box (under 5 cells) still have no
+handle.
+
+Tests: `ui/toc193_test.go` (the chain order with and without
+a selection, with no links at all, and at the collapsed
+strip — each asserting the pan steps land before any entry
+and that entry at the limit lands on the current section;
+both handle chars' styling carrying no underline while the
+current-section style keeps its own; the handle's new cell
+against the unbroken border, its click precedence over an
+entry on the same row, and the unboxed fallback having no
+handle). Two v1.9.1/v1.9.2-era expectations moved to the new
+contract (the strip arrow's style; the handle's painted cell
+and click coordinates).
+
+The release is glowex 1.9.3 (refinements to an existing
+capability are a PATCH bump). The source default of the
+`Version` variable in `main.go` is `1.9.3`. No git tag is
+created before acceptance.
+
 ## Commands
 
 ```
