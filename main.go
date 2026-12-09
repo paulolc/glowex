@@ -44,6 +44,7 @@ var (
 	configuredWidth  uint // width as configured, before terminal-size resolution (TUI column)
 	maxIndent        uint // cap for the TUI column's centring indent
 	implicitLinks    bool
+	historySize      int
 	showAllFiles     bool
 	showLineNumbers  bool
 	preserveNewLines bool
@@ -174,6 +175,7 @@ func validateOptions(cmd *cobra.Command) error {
 	configuredWidth = width
 	maxIndent = viper.GetUint("max-indent")
 	implicitLinks = viper.GetBool("implicit_links")
+	historySize = viper.GetInt("history_size")
 	mouse = viper.GetBool("mouse")
 	pager = viper.GetBool("pager")
 	tui = viper.GetBool("tui")
@@ -391,6 +393,7 @@ func runTUI(path string, content string) error {
 	}
 	cfg.MaxIndent = maxIndent
 	cfg.ImplicitLinks = implicitLinks
+	cfg.HistorySize = historySize
 	cfg.EnableMouse = mouse
 	cfg.PreserveNewLines = preserveNewLines
 
@@ -464,6 +467,7 @@ func init() {
 	viper.SetDefault("max-indent", 50)
 	viper.SetDefault("all", true)
 	viper.SetDefault("implicit_links", true)
+	viper.SetDefault("history_size", 100)
 
 	rootCmd.AddCommand(configCmd, manCmd)
 }

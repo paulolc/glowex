@@ -18,6 +18,10 @@ type Config struct {
 	// ImplicitLinks enables glowex's implicit links (design F0).
 	ImplicitLinks bool
 
+	// HistorySize caps the pager's back/forward history stops
+	// (design B6); values below 1 select the default of 100.
+	HistorySize int
+
 	// For debugging the UI
 	GlamourEnabled bool `env:"GLOW_ENABLE_GLAMOUR" envDefault:"true"`
 }

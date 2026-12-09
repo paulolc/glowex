@@ -59,6 +59,10 @@ type histEntry struct {
 	note string
 	yoff int
 	sel  int
+	// anchor marks a stop created by an anchor jump (design B6):
+	// arriving at one with no stored selection selects the first
+	// link at or after the stop's position.
+	anchor bool
 }
 
 type pagerState int
@@ -216,6 +220,7 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 			m.captureCurrentEntry()
 			m.hist = append(m.hist[:m.histIdx+1], histEntry{path: path, note: note})
 			m.histIdx++
+			m.trimHistory()
 		}
 	}
 	m.renderedPath = path
@@ -241,6 +246,9 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 		if pr.sel >= 0 && pr.sel < len(m.links) {
 			m.selIdx = pr.sel
 		}
+		if pr.anchor && m.selIdx < 0 {
+			m.selectFirstLinkAt(pr.yoff)
+		}
 		m.refreshContent()
 		m.viewport.SetYOffset(pr.yoff)
 	}
@@ -248,7 +256,33 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 		slug := m.pendingAnchor
 		m.pendingAnchor = ""
 		if line, ok := m.anchors[slug]; ok {
-			m.viewport.SetYOffset(line)
+			switch {
+			case navigated:
+				// A cross-file anchor follow: the stop just created
+				// for the target file is the anchor stop, with the
+				// anchor's position — not a plain stop at offset 0
+				// with the anchor applied to the view only (B6).
+				if m.histIdx >= 0 && m.histIdx < len(m.hist) {
+					m.hist[m.histIdx].yoff = line
+					m.hist[m.histIdx].anchor = true
+				}
+				m.viewport.SetYOffset(line)
+			case hadRestore:
+				m.viewport.SetYOffset(line)
+			default:
+				// A follow to an anchor in the same file, named by
+				// filename: its own anchor stop, exactly like an
+				// in-document anchor jump (B6).
+				if line != m.viewport.YOffset() {
+					m.captureCurrentEntry()
+					m.hist = append(m.hist[:m.histIdx+1], histEntry{
+						path: path, note: note, yoff: line, sel: -1, anchor: true,
+					})
+					m.histIdx++
+					m.trimHistory()
+				}
+				m.viewport.SetYOffset(line)
+			}
 		}
 	} else if navigated && !hadRestore {
 		// A fresh navigation (link follow or a document opened from the
@@ -466,10 +500,11 @@ func scoreLess(a, b [3]int) bool {
 func (m *pagerModel) captureCurrentEntry() {
 	if m.histIdx >= 0 && m.histIdx < len(m.hist) {
 		m.hist[m.histIdx] = histEntry{
-			path: m.renderedPath,
-			note: m.renderedNote,
-			yoff: m.viewport.YOffset(),
-			sel:  m.selIdx,
+			path:   m.renderedPath,
+			note:   m.renderedNote,
+			yoff:   m.viewport.YOffset(),
+			sel:    m.selIdx,
+			anchor: m.hist[m.histIdx].anchor,
 		}
 	}
 }
@@ -524,11 +559,17 @@ func (m *pagerModel) jumpToAnchor(slug string) (tea.Cmd, bool) {
 	if !ok {
 		return m.showStatusMessage(pagerStatusMessage{"No such anchor: #" + slug, true}), true
 	}
+	// A jump to the anchor already at the top of the page changes
+	// nothing and creates no stop (design B6).
+	if line == m.viewport.YOffset() {
+		return nil, true
+	}
 	m.captureCurrentEntry()
 	m.hist = append(m.hist[:m.histIdx+1], histEntry{
-		path: m.renderedPath, note: m.renderedNote, yoff: line, sel: -1,
+		path: m.renderedPath, note: m.renderedNote, yoff: line, sel: -1, anchor: true,
 	})
 	m.histIdx++
+	m.trimHistory()
 	m.selIdx = -1
 	m.refreshContent()
 	m.viewport.SetYOffset(line)
@@ -538,6 +579,7 @@ func (m *pagerModel) jumpToAnchor(slug string) (tea.Cmd, bool) {
 // historyMove implements back/forward (design F1). Back at the oldest
 // entry returns to the listing.
 func (m *pagerModel) historyMove(dir int) (tea.Cmd, bool) {
+	m.clearTextSelection()
 	if dir < 0 && m.histIdx <= 0 {
 		return func() tea.Msg { return exitPagerMsg{} }, true
 	}
@@ -553,6 +595,9 @@ func (m *pagerModel) historyMove(dir int) (tea.Cmd, bool) {
 		if m.selIdx >= len(m.links) {
 			m.selIdx = -1
 		}
+		if e.anchor && m.selIdx < 0 {
+			m.selectFirstLinkAt(e.yoff)
+		}
 		m.refreshContent()
 		m.viewport.SetYOffset(e.yoff)
 		return nil, true
@@ -560,6 +605,41 @@ func (m *pagerModel) historyMove(dir int) (tea.Cmd, bool) {
 	restore := e
 	m.pendingRestore = &restore
 	return m.openFileCmd(e.path, e.note), true
+}
+
+// historyCap is the configured maximum number of history stops
+// (design B6): the history_size config value, defaulting to 100.
+func (m *pagerModel) historyCap() int {
+	if m.common != nil && m.common.cfg.HistorySize > 0 {
+		return m.common.cfg.HistorySize
+	}
+	return 100
+}
+
+// trimHistory enforces the cap after a stop is appended, dropping
+// the oldest stops. Forward stops are never dropped: appending a
+// stop already truncated them, so only stops at or before the
+// current position can exceed the cap.
+func (m *pagerModel) trimHistory() {
+	for len(m.hist) > m.historyCap() && m.histIdx > 0 {
+		m.hist = m.hist[1:]
+		m.histIdx--
+	}
+}
+
+// selectFirstLinkAt selects the first link visible on the page
+// starting at yoff — the arrival selection for an anchor stop with
+// no stored selection (design B6). It leaves the selection empty
+// when no link is visible there.
+func (m *pagerModel) selectFirstLinkAt(yoff int) {
+	m.selIdx = -1
+	top, bottom := yoff, yoff+m.viewport.Height()
+	for i := range m.links {
+		if m.links[i].visibleIn(top, bottom) {
+			m.selIdx = i
+			return
+		}
+	}
 }
 
 // openFileCmd loads a local markdown file for the pager.
@@ -587,14 +667,26 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		// Esc first dismisses a text selection, if one is active.
-		if msg.String() == keyEsc && m.tsel.active {
-			m.clearTextSelection()
-			return m, nil
-		}
 		switch msg.String() {
 		case "q", keyEsc:
 			if m.state != pagerStateBrowse {
+				if msg.String() == keyEsc {
+					// Dismissing a status message with Esc also
+					// drops any text selection behind it (the
+					// "Copied selection" message leaves one).
+					m.clearTextSelection()
+				}
 				m.state = pagerStateBrowse
+				return m, nil
+			}
+			if msg.String() == keyEsc {
+				// Esc is history Previous (design B6): one stop
+				// back, and back to the file listing at the oldest
+				// stop — the pager's status bar reads
+				// "ESC - Previous".
+				if cmd, ok := m.historyMove(-1); ok {
+					return m, cmd
+				}
 				return m, nil
 			}
 		case "home", "g":
@@ -843,7 +935,7 @@ func (m pagerModel) statusBarView(b *strings.Builder) {
 
 	// glowex: history-navigation hint, left-anchored after the logo
 	// (design F1).
-	histHintText := " ⇧←/⇧→ history "
+	histHintText := " ESC - Previous "
 	var histHint string
 	if showStatusMessage {
 		histHint = styles.statusBarMessageStyle(histHintText)
@@ -907,7 +999,7 @@ func (m pagerModel) helpView() (s string) {
 		"c       copy contents",
 		"e       edit this document",
 		"r       reload this document",
-		"esc     back to files",
+		"esc     previous page (history)",
 		"q       quit",
 	}
 
@@ -925,7 +1017,7 @@ func (m pagerModel) helpView() (s string) {
 
 	s += "\n"
 	s += "↑↓←→    move between links   " + "enter   follow link" + "\n"
-	s += "shift+←/→ history back/fwd   " + "q       quit" + "\n"
+	s += "esc      previous page       " + "shift+→ forward" + "   " + "q       quit" + "\n"
 	s += "mouse    wheel scrolls       " + "click   follow link" + "\n"
 	s += "drag     select text         " + "y       copy selection" + "\n"
 

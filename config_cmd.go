@@ -25,6 +25,8 @@ width: 80
 all: false
 # implicit links: link strings to files laid out by the heading tree (TUI-mode only)
 implicit_links: true
+# maximum number of back/forward history stops in the pager
+history_size: 100
 `
 
 var configCmd = &cobra.Command{
