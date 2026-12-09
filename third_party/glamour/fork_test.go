@@ -1023,27 +1023,38 @@ func TestBlockquoteInSectionKeepsSingleBar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	md := "## Section\n\n" +
-		"> A plain blockquote with a reasonably long line of text that must wrap at the column width more than once to test where the wrapped fragments land.\n\n" +
+	md := "## Overview\n\n" +
+		"> Sources: Nokia CNS TECH ATI — a plain blockquote with a reasonably long\n" +
+		"> line of text that must wrap at the column width more than once to test\n" +
+		"> where the wrapped fragments land relative to the quote bar.\n\n" +
 		"> **Study notes**\n" +
-		"> - The first item of a list inside the quote, with enough text to wrap at the column width at least once over.\n" +
-		"> - The second item is short.\n"
+		"> - This is the course's most hands-on \"how to build\" module; it is the\n" +
+		">   main source for the RAG-versus-fine-tuning ladder (work-assignment\n" +
+		">   Q4) and for Nokia GenAI tooling and team setup (Q2).\n" +
+		"> - The deck is labelled \"M15\" on some slide captures; the curriculum\n" +
+		">   lists it as Module 13. Same content.\n"
 	b, err := r.Render(md)
 	if err != nil {
 		t.Fatal(err)
 	}
 	lines := visibleLines(t, b)
 	quoteLines := 0
+	inQuote := false
 	for _, l := range lines {
 		if n := strings.Count(l, "│"); n > 1 {
 			t.Errorf("line has %d quote bars, want at most 1: %q", n, l)
 		}
 		if strings.Contains(l, "│") {
+			inQuote = true
 			quoteLines++
 			// 2 document margin + 4 H2 body indent, then the bar.
 			if got := leadingSpaces(l); got != 6 {
 				t.Errorf("quote line starts at %d spaces, want 6: %q", got, l)
 			}
+		} else if inQuote && strings.TrimSpace(l) != "" {
+			// A non-blank line inside the quote's span without a bar
+			// is a wrapped fragment that escaped the quote.
+			t.Errorf("wrapped fragment escaped the quote: %q", l)
 		}
 		if w := len([]rune(l)); w > 80 {
 			t.Errorf("line exceeds the wrap width: %d cells: %q", w, l)

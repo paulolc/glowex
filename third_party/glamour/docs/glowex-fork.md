@@ -24,6 +24,10 @@ v2.2.1; the version is declared in this document and the release notes only.
   a count of tokens. Container blocks (blockquote, list, definition
   list) now carry the section indent separately and apply it as spaces
   around the block's own margin writer, charged in the width budget.
+  The budget also charges the indent token's true cell width (the bar
+  token is two cells, counted as one upstream), but only when section
+  indentation is enabled, so a render with no fork options stays
+  byte-identical to upstream.
 - A list item's or enumeration's `block_suffix` fired on entry,
   immediately after the bullet, because items rendered through the leaf
   element path. Items now render in enter/exit halves like container
