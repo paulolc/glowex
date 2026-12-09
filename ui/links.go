@@ -519,6 +519,14 @@ func buildLinkBuild(content string, links []glamour.Link, a *sourceAnalysis, mar
 			imageCounts[key]--
 			continue
 		}
+		// A wrapped no-alt image defeats the exact match above: its
+		// hyperlink reaches the map as one entry per wrapped line,
+		// each carrying only that line's slice of the URL, and a link
+		// wrapping such an image is reported with the URL's first
+		// line as its text. Drop those entries by containment.
+		if trimmed := strings.TrimSpace(text); trimmed != "" && dropsAsImage(l.Destination, trimmed, a) {
+			continue
+		}
 		out.links = append(out.links, docLink{
 			text:  text,
 			dest:  l.Destination,
@@ -585,6 +593,30 @@ func buildLinkBuild(content string, links []glamour.Link, a *sourceAnalysis, mar
 		}
 	}
 	return out
+}
+
+// dropsAsImage reports whether a link-map entry with the given
+// destination and (first-fragment) text belongs to an image
+// construct rather than to a walkable link: a fragment of a no-alt
+// image's own hyperlink (the image's text is its URL, which wraps
+// into one map entry per line), or the entry for a link whose whole
+// content is an empty-alt image (reported under the outer
+// destination with the URL's first line as its text).
+func dropsAsImage(dest, text string, a *sourceAnalysis) bool {
+	if a == nil {
+		return false
+	}
+	for _, img := range a.images {
+		if img.dest == dest && img.text == img.dest && strings.Contains(img.text, text) {
+			return true
+		}
+	}
+	for _, li := range a.linkedImages {
+		if li.outerDest == dest && strings.Contains(li.imageText, text) {
+			return true
+		}
+	}
+	return false
 }
 
 // cellOffset returns the plain byte offset at the given cell column of a
@@ -786,12 +818,72 @@ func applyFragStyles(content string, styled []fragStyle) string {
 			if s < 0 || e > len(line) || s >= e {
 				continue
 			}
+			s, e = snapOutOfEscapes(line, s, e)
+			if s >= e {
+				continue
+			}
 			frag := reassertAfterResets(line[s:e], fs.on)
 			line = line[:s] + fs.on + frag + fs.off + line[e:]
 		}
 		lines[ln] = line
 	}
 	return strings.Join(lines, "\n")
+}
+
+// snapOutOfEscapes moves the [s, e) byte range so neither boundary
+// falls inside an escape sequence in line: a start inside a sequence
+// moves to just past it, an end inside one moves to just before it.
+// Fragment offsets are computed from the plain-text map, and a range
+// that overruns its text (a wrapped image URL's fragment did) would
+// otherwise splice the styling sequences into the middle of one of
+// glamour's own, printing its tail (e.g. "38;5;252m") as text.
+func snapOutOfEscapes(line string, s, e int) (int, int) {
+	for i := 0; i < len(line); {
+		if line[i] != '\x1b' {
+			i++
+			continue
+		}
+		end := escapeSeqEnd(line, i)
+		if s > i && s < end {
+			s = end
+		}
+		if e > i && e < end {
+			e = i
+		}
+		i = end
+	}
+	return s, e
+}
+
+// escapeSeqEnd returns the offset just past the escape sequence
+// starting at line[i] (line[i] must be ESC). CSI sequences run to a
+// final byte in @–~; OSC sequences run to BEL or ESC \; anything
+// else is the ESC plus one byte.
+func escapeSeqEnd(line string, i int) int {
+	if i+1 >= len(line) {
+		return len(line)
+	}
+	switch line[i+1] {
+	case '[':
+		for j := i + 2; j < len(line); j++ {
+			if line[j] >= '@' && line[j] <= '~' {
+				return j + 1
+			}
+		}
+		return len(line)
+	case ']':
+		for j := i + 2; j < len(line); j++ {
+			if line[j] == '\a' {
+				return j + 1
+			}
+			if line[j] == '\x1b' && j+1 < len(line) && line[j+1] == '\\' {
+				return j + 2
+			}
+		}
+		return len(line)
+	default:
+		return i + 2
+	}
 }
 
 // highlightLink returns content with the link's fragments wrapped in

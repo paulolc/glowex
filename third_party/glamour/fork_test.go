@@ -1065,6 +1065,53 @@ func TestBlockquoteInSectionKeepsSingleBar(t *testing.T) {
 	}
 }
 
+// TestBlockquoteHiddenDestinationsKeepsBarOnWrap pins the same
+// no-shed property on the unindented render path: with link
+// destinations hidden (the glowex pager's always-on option) but no
+// section indentation, a wrapped blockquote line must keep its bar.
+// The width budget under-charges the two-cell bar token by one cell
+// on this path, so a line that fills the budget exactly sheds its
+// last word onto a line of its own, outside the quote.
+func TestBlockquoteHiddenDestinationsKeepsBarOnWrap(t *testing.T) {
+	sentence := "The Module 03 speaker said full autonomy \"would predominantly be handled by so-called traditional machine learning\". GenAI's main autonomy role is at the intent and knowledge edges."
+	for name, md := range map[string]string{
+		"paragraph": "> " + sentence + "\n",
+		"list":      "> - " + sentence + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, err := NewTermRenderer(
+				WithStandardStyle(styles.DarkStyle),
+				WithWordWrap(80),
+				WithLinkDestinationPolicy(ansi.LinkDestinationsHidden),
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := r.Render(md)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines := visibleLines(t, b)
+			quoteLines := 0
+			inQuote := false
+			for _, l := range lines {
+				if strings.Contains(l, "│") {
+					inQuote = true
+					quoteLines++
+				} else if inQuote && strings.TrimSpace(l) != "" {
+					t.Errorf("wrapped fragment escaped the quote: %q", l)
+				}
+				if w := len([]rune(l)); w > 80 {
+					t.Errorf("line exceeds the wrap width: %d cells: %q", w, l)
+				}
+			}
+			if quoteLines < 3 {
+				t.Fatalf("expected several quote lines, got %d in:\n%s", quoteLines, b)
+			}
+		})
+	}
+}
+
 // TestItemBlockSuffixAfterContent pins the list-item block suffix to
 // the end of the item: with a style that sets block_suffix "\n" on item
 // and enumeration, items are separated by a blank line, and the suffix

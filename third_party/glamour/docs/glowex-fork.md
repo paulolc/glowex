@@ -41,6 +41,18 @@ v2.2.1; the version is declared in this document and the release notes only.
   the documented ambiguity: two distinct links to the same destination
   in those positions can share an entry.
 
+**v2.2.3** is a fix release for glowex v1.6.1, with no new options:
+
+- A wrapped blockquote on the unindented render path (no section
+  indentation in play — a document's preamble, a continuation
+  segment, a headingless document) shed its last word onto a line
+  outside the quote bar: the width budget charged the bar token's
+  extra cell only when section indentation was enabled, leaving
+  upstream's one-cell under-charge in place on that path. The charge
+  now also applies when link destinations are hidden, the glowex
+  pager's other always-on option. A render with fully default
+  options still stays byte-identical to upstream.
+
 Contents:
 
 1. [Options](#options)

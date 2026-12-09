@@ -60,12 +60,24 @@ type headingInfo struct {
 	renderText string
 }
 
+// linkedImage records a link whose entire content is an image with
+// empty alt text. The renderer substitutes the image's URL as the
+// visible text, so the link map reports the construct as a link to
+// the outer destination whose text is the URL — plus the image's own
+// hyperlink in per-line fragments. Neither entry is a walkable link:
+// the construct is an image (GLOSSARY: images are not links).
+type linkedImage struct {
+	outerDest string // the link's destination as authored
+	imageText string // the image's URL (its empty-alt fallback text)
+}
+
 // sourceAnalysis is everything the link pipeline needs from one parse of
 // the markdown source.
 type sourceAnalysis struct {
-	explicit []srcLink     // authored links (inline, reference, autolink)
-	images   []srcImage    // in document order; not links, used to filter the link map
-	headings []headingInfo // in document order
+	explicit     []srcLink     // authored links (inline, reference, autolink)
+	images       []srcImage    // in document order; not links, used to filter the link map
+	headings     []headingInfo // in document order
+	linkedImages []linkedImage // links wrapping an empty-alt image; not links, used to filter the link map
 
 	lines      []string // source split into lines (no trailing \n)
 	lineStart  []int    // byte offset of each line
@@ -95,13 +107,53 @@ func nodeText(src []byte, n ast.Node) string {
 		}
 		switch t := c.(type) {
 		case *ast.Text:
-			b.Write(t.Segment.Value(src))
+			b.WriteString(unescapeMarkdown(string(t.Segment.Value(src))))
 		case *ast.String:
 			b.Write(t.Value)
 		}
 		return ast.WalkContinue, nil
 	})
 	return b.String()
+}
+
+// unescapeMarkdown resolves CommonMark backslash escapes: a backslash
+// before an ASCII punctuation character quotes that character and is
+// itself dropped; any other backslash is literal. Goldmark's text
+// segments carry the source bytes verbatim, escapes included, while
+// the renderer drops the quoting backslash — so text extracted from
+// the source must be unescaped before it is matched against the
+// rendered page. (Anchor-only links are located by their text: the
+// citation [\[1\]](#cite_note-…) never matched the rendered [1].)
+func unescapeMarkdown(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) && isASCIIPunct(s[i+1]) {
+			i++
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// isASCIIPunct reports whether c is an ASCII punctuation character —
+// the set a backslash can quote in CommonMark.
+func isASCIIPunct(c byte) bool {
+	return c >= '!' && c <= '/' || c >= ':' && c <= '@' ||
+		c >= '[' && c <= '`' || c >= '{' && c <= '~'
+}
+
+// soleImageChild returns the link's only child when it is an image.
+func soleImageChild(t *ast.Link) (*ast.Image, bool) {
+	first := t.FirstChild()
+	if first == nil || first != t.LastChild() {
+		return nil, false
+	}
+	img, ok := first.(*ast.Image)
+	return img, ok
 }
 
 // nodeRange returns the byte range covered by an inline node's text
@@ -311,6 +363,12 @@ func analyzeSource(source string) *sourceAnalysis {
 			inHeading = t.Level
 		case *ast.Link:
 			text := nodeText(src, t)
+			if img, ok := soleImageChild(t); ok && nodeText(src, img) == "" {
+				a.linkedImages = append(a.linkedImages, linkedImage{
+					outerDest: string(t.Destination),
+					imageText: string(img.Destination),
+				})
+			}
 			if start, end, ok := nodeRange(t); ok && text != "" {
 				if inHeading == 1 {
 					text = cases.Upper(language.English).String(text)
