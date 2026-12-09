@@ -111,6 +111,11 @@ type pagerModel struct {
 	// start (design B11).
 	pendingSession *sessionState
 
+	// Line ranges (inclusive, in the substituted document) of the
+	// mermaid diagrams the last substitution rendered (design B5:
+	// no links are observed inside rendered diagrams).
+	mermaidArt [][2]int
+
 	watcher *fsnotify.Watcher
 }
 
@@ -1149,8 +1154,9 @@ func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 	// would be printed, locate them from the rendered link map instead;
 	// frame tables with heavy box borders; indent sections by heading
 	// level; give top-level lists a small inside indent; render H1 in
-	// ALL CAPS. Implicit filesystem links are supplied as extra links and
-	// may match inside code blocks.
+	// ALL CAPS. Implicit filesystem links and reference-definition
+	// links are supplied as extra links and may match inside code
+	// blocks.
 	//
 	// sectionIndent says whether the fork's own section indentation is
 	// responsible for the segment: it is for a segment that starts at a
@@ -1185,9 +1191,15 @@ func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 	}
 
 	a := analyzeSource(markdown)
-	var implicit []srcLink
-	if !isCode && m.common.cfg.ImplicitLinks {
-		implicit = scanImplicitLinks(a, markdown, m.currentDocument.localPath)
+	// Extra links for the fork: reference-definition links (design
+	// B5) first, so they win over implicit filesystem links of the
+	// same text, then implicit links (design F0).
+	var extra []srcLink
+	if !isCode {
+		extra = append(extra, scanRefDefLinks(a, m.mermaidArt)...)
+		if m.common.cfg.ImplicitLinks {
+			extra = append(extra, scanImplicitLinks(a, markdown, m.currentDocument.localPath)...)
+		}
 	}
 
 	var out string
@@ -1204,7 +1216,7 @@ func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 		out = strings.TrimSpace(out)
 	} else {
 		var err error
-		out, outLinks, err = renderWithSegments(newRenderer, markdown, width, a, implicit)
+		out, outLinks, err = renderWithSegments(newRenderer, markdown, width, a, extra)
 		if err != nil {
 			return linkBuild{}, err
 		}

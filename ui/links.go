@@ -323,15 +323,20 @@ func indentLines(s string, n int) string {
 
 // segmentRenderer builds a renderer for one segment: wrap is the word-wrap
 // width, sectionIndent says whether the fork's section-indentation option
-// is responsible for the segment's indentation, and extra are the implicit
-// links that occur in the segment.
+// is responsible for the segment's indentation, and extra are the extra
+// links (implicit and reference-definition) that occur in the segment.
 type segmentRenderer func(wrap int, sectionIndent bool, extra []glamour.ExtraLink) (*glamour.TermRenderer, error)
 
-// extraLinksForSegment returns the implicit links whose source offsets fall
-// inside the segment, deduplicated by text and destination. Supplying only
-// the segment's own links keeps a name that maps to different files in
-// different sections resolving as it did before the fork ("Genesis" is a
-// different book in two chapter directories).
+// extraLinksForSegment returns the extra links (implicit and
+// reference-definition, design B5) whose source offsets fall inside
+// the segment, deduplicated by text and destination. Supplying only
+// the segment's own links keeps a name that maps to different files
+// in different sections resolving as it did before the fork
+// ("Genesis" is a different book in two chapter directories). The
+// caller orders the list so reference-definition links precede
+// implicit ones: for identical texts the fork's index keeps that
+// order, so a definition wins over an implicit link of the same
+// text.
 func extraLinksForSegment(links []srcLink, seg sourceSegment, a *sourceAnalysis) []glamour.ExtraLink {
 	if len(links) == 0 || a == nil || seg.lo < 0 || seg.lo >= len(a.lineStart) || seg.hi < seg.lo || seg.hi >= len(a.lineStart) {
 		return nil
@@ -341,7 +346,7 @@ func extraLinksForSegment(links []srcLink, seg sourceSegment, a *sourceAnalysis)
 	seen := map[string]bool{}
 	var out []glamour.ExtraLink
 	for _, l := range links {
-		if !l.implicit || l.start < lo || l.start >= hi {
+		if !l.implicit && !l.refDef || l.start < lo || l.start >= hi {
 			continue
 		}
 		key := l.text + "\x00" + l.dest
@@ -367,13 +372,13 @@ func renderWithSegments(
 	markdown string,
 	width int,
 	a *sourceAnalysis,
-	implicit []srcLink,
+	extra []srcLink,
 ) (string, []glamour.Link, error) {
 	segs := splitRenderSegments(markdown, a)
 	single := len(segs) == 1 && !segs[0].code && (segs[0].heading || segs[0].indent == 0)
 	if single {
 		seg := segs[0]
-		r, err := newRenderer(width, seg.heading, extraLinksForSegment(implicit, seg, a))
+		r, err := newRenderer(width, seg.heading, extraLinksForSegment(extra, seg, a))
 		if err != nil {
 			return "", nil, fmt.Errorf("error creating glamour renderer: %w", err)
 		}
@@ -410,7 +415,7 @@ func renderWithSegments(
 		if seg.heading {
 			manualIndent = 0
 		}
-		r, err := newRenderer(wrap, sectionIndent, extraLinksForSegment(implicit, seg, a))
+		r, err := newRenderer(wrap, sectionIndent, extraLinksForSegment(extra, seg, a))
 		if err != nil {
 			return "", nil, fmt.Errorf("error creating glamour renderer: %w", err)
 		}

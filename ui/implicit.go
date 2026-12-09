@@ -31,6 +31,14 @@ type srcLink struct {
 	dest     string // destination as authored (for implicit links: path relative to the document's directory)
 	start    int    // byte offset of the text in the source
 	implicit bool
+	refDef   bool // supplied by a reference definition (design B5)
+}
+
+// headingLine is a document-level heading's position, for section
+// block computations (design B5).
+type headingLine struct {
+	line  int
+	level int
 }
 
 // srcImage is an image found in the markdown source. Images are not
@@ -64,6 +72,10 @@ type sourceAnalysis struct {
 	lineIndent []int    // section body indent per line, for segment rendering
 	headingLn  map[int]bool
 	sectionLn  map[int]bool // top-level heading lines (they open sections)
+	// sectionHeads are the document-level headings in order; a
+	// section block runs from one heading to just before the next
+	// heading of the same or a higher level (design B5).
+	sectionHeads []headingLine
 	codeLn     map[int]bool
 	excluded   [][2]int // byte ranges never implicitly matched (explicit link text, code spans, image alt text)
 	sectionOf  []string // section path key per line (components joined with \x00)
@@ -418,6 +430,10 @@ func analyzeSource(source string) *sourceAnalysis {
 			si++
 		}
 		a.lineIndent[i] = scur
+	}
+
+	for _, h := range sectionHeadings {
+		a.sectionHeads = append(a.sectionHeads, headingLine{line: h.line, level: h.level})
 	}
 
 	sort.Slice(a.excluded, func(i, j int) bool { return a.excluded[i][0] < a.excluded[j][0] })
