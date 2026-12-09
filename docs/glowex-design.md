@@ -715,6 +715,67 @@ variable in `main.go` is `1.6.0`, so a build from source reports
 `glowex version 1.6.0`; release tooling may still override the
 value via ldflags. No git tag is created before acceptance.
 
+## v1.6.1 — three rendering fixes (bugs enumerated Dec 9, 2026)
+
+A patch release fixing three defects Paulo found reading
+converted Wikipedia articles. The glamour fork moves to v2.2.3
+for the third.
+
+1. **A linked image with empty alt rendered as its raw URL.**
+   `[![ ](thumb-url)](file-page)` produced six walkable links:
+   the outer link carrying the URL's first wrapped line as its
+   text, and the image's own hyperlink as one link per wrapped
+   line — and one fragment's overrun range made the pager's
+   underline pass splice into the middle of an SGR sequence,
+   printing its tail (`38;5;252m`) as literal text. The
+   construct is an image, and images are not links: the source
+   analysis now records a link whose whole content is an
+   empty-alt image (`linkedImages`), and `buildLinkBuild` drops
+   link-map entries by containment — an entry whose text is a
+   fragment of a no-alt image's URL, under the image's own
+   destination or under the wrapping link's destination. The
+   URL still shows as text, exactly as a bare no-alt image's
+   does; a linked image with alt text keeps its one real link.
+   As a defence in depth, the fragment-styling pass now snaps
+   its splice offsets out of escape sequences
+   (`snapOutOfEscapes`), so a bad range can never again sever
+   one.
+2. **Citation anchors were not clickable.** Anchor-only links
+   are located by searching the rendered text for the link's
+   source text, but the extraction kept CommonMark's quoting
+   backslashes: `[\[1\]](#cite_note-…)` was searched as `\[1\]`
+   and never matched the rendered `[1]`. `nodeText` now resolves
+   backslash escapes (`unescapeMarkdown`: a backslash quotes an
+   ASCII punctuation character and is dropped; any other
+   backslash is literal), so extracted text is the text as
+   rendered — for link text, image alt text and heading text
+   alike. Following a citation still lands nowhere when the
+   document has no matching target (the converted notes carry
+   no linkable anchor), which is the standing dangling-anchor
+   behaviour; the links themselves are now walkable and
+   clickable like any other.
+3. **A wrapped blockquote shed a word outside its bar** on the
+   unindented render path (a preamble, a continuation segment, a
+   headingless document). In the fork, the width budget charged
+   the quote token's extra cell only when section indentation
+   was enabled, leaving upstream's one-cell under-charge in
+   place on that path; a line filling the budget exactly shed
+   its last word past the quote's inner wrap. The charge now
+   also applies when link destinations are hidden — the pager's
+   other always-on option — so every pager render is covered,
+   while a render with fully default options stays
+   byte-identical to upstream (fork v2.2.3).
+
+Regression tests: `ui/bugs161_test.go` (citations walkable,
+unescape rules, the linked-image construct produces no walkable
+link and no escape tail, image variants unchanged, the quote
+keeps its bar in the pager, escape snapping) and, in the fork,
+`TestBlockquoteHiddenDestinationsKeepsBarOnWrap`.
+
+The release is glowex 1.6.1 (a fix is a PATCH bump). The source
+default of the `Version` variable in `main.go` is `1.6.1`. No
+git tag is created before acceptance.
+
 ## Commands
 
 ```
