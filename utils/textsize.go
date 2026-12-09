@@ -24,23 +24,24 @@ const (
 	markerClose  = markerPrefix + "0" + osc66ST
 )
 
-var textSizingEnabled = sync.OnceValue(detectTextSizing)
+var textSizingDetected = sync.OnceValue(detectTextSizing)
 
 // TextSizingEnabled reports whether the terminal supports kitty's text
 // sizing protocol (OSC 66), auto-detecting support on first call and caching
-// the result. Set GLOW_TEXT_SIZING to on/off to override detection.
+// the result. Set GLOW_TEXT_SIZING to on/off to override detection; the
+// override is read on every call, so it takes effect even after the
+// auto-detection has been cached.
 func TextSizingEnabled() bool {
-	return textSizingEnabled()
-}
-
-func detectTextSizing() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("GLOW_TEXT_SIZING"))) {
 	case "0", "false", "off", "no":
 		return false
 	case "1", "true", "on", "yes":
 		return true
 	}
+	return textSizingDetected()
+}
 
+func detectTextSizing() bool {
 	if !term.IsTerminal(int(os.Stdout.Fd())) {
 		return false
 	}
