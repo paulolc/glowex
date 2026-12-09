@@ -264,10 +264,18 @@ func TestToc191StripArrowStyledAsLink(t *testing.T) {
 	if !strings.Contains(line, ">") {
 		t.Fatalf("strip middle row has no `>`: %q", line)
 	}
-	for _, code := range []string{"\x1b[38;5;255m", "\x1b[1m", "\x1b[4m"} {
-		if !strings.Contains(line, code) {
-			t.Errorf("strip `>` lacks the link style %q: %q", code, line)
+	// The style contract was amended in v1.9.3: the handle
+	// chars are white and bold but NOT underlined. (Asserted
+	// on the strip row itself — the painted line's text half
+	// legitimately carries underlines of its own.)
+	row := tocStripRow(h/2, h)
+	for _, code := range []string{"\x1b[38;5;255m", "\x1b[1m"} {
+		if !strings.Contains(row, code) {
+			t.Errorf("strip `>` lacks the handle style %q: %q", code, row)
 		}
+	}
+	if strings.Contains(row, "\x1b[4m") {
+		t.Errorf("strip `>` is underlined; v1.9.3 removed the underline: %q", row)
 	}
 }
 

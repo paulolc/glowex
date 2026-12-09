@@ -41,11 +41,20 @@ import (
 // document the reader has not toggled with `t`; transient
 // states (a strip click, a walk entry, an overlay dismissal)
 // do not hold against it. The open panel carries a `<`
-// collapse handle on its right border at the middle row, and
+// collapse handle at the middle row, and
 // a click on the panel's empty area collapses it too; both are
 // non-navigating dismissals that restore the entry selection,
 // as Esc-dismiss does. An entry under the mouse is
 // double-underlined.
+//
+// v1.9.3 refinements: on Left, the horizontal pan has priority
+// over entering the panel — the walk enters only at the pan's
+// left limit, so a rightward pan can always be undone by
+// keyboard (the chain itself lives in moveLink, ui/pager.go).
+// The handle chars — the strip's `>` and the panel's `<` — are
+// white and bold but not underlined, and the `<` sits one cell
+// inside the box, in the right padding column, leaving the
+// right border unbroken.
 //
 // The panel is composited at View time, after the pan transform
 // (design B9): it occupies the margin/strip columns independently
@@ -390,9 +399,9 @@ func (m *pagerModel) restoreTocSelection() {
 // exits (v1.9.1). A collapsed panel expands to admit the walk —
 // in overlay mode where the margin cannot hold it. The
 // selection lands on the current visible section's entry (the
-// first entry when the view precedes every heading). Entry
-// replaces the horizontal pan the Left key would otherwise fall
-// through to (design B9).
+// first entry when the view precedes every heading). The Left
+// key reaches entry only at the pan's left limit: panning has
+// priority (v1.9.3, superseding the v1.9.1 order).
 func (m *pagerModel) enterTocPanel() {
 	if len(m.toc) == 0 {
 		return
@@ -431,17 +440,22 @@ func (m *pagerModel) followTocEntry(idx int) (tea.Cmd, bool) {
 }
 
 // tocHandleAt reports whether screen cell (x, y) is the open
-// panel's `<` collapse handle (v1.9.2): the right border cell
-// on the vertically middle row, the counterpart of the strip's
-// `>`. It exists only where the box is drawn (the panel at
-// least 5 cells wide) and never on a border row.
+// panel's `<` collapse handle: the cell one inside the right
+// border — the right padding column — on the vertically middle
+// row (v1.9.2; moved inside the box in v1.9.3, so the border
+// stays unbroken), the counterpart of the strip's `>`. It
+// exists only where the box is drawn (the panel at least 5
+// cells wide) and never on a border row. The handle cell is
+// tested before the entry rows in tocPressAt, so on a middle
+// row that carries an entry the handle still wins: a click
+// there collapses, never follows.
 func (m *pagerModel) tocHandleAt(x, y int) bool {
 	if !m.tocOpen() {
 		return false
 	}
 	h := m.viewport.Height()
 	pw := m.tocPanelWidth()
-	return pw >= 5 && x == pw-1 && y == h/2 && y != 0 && y != h-1
+	return pw >= 5 && x == pw-2 && y == h/2 && y != 0 && y != h-1
 }
 
 // dismissTocPanel collapses the panel as a non-navigating
@@ -558,12 +572,17 @@ func (m *pagerModel) tocReleaseAt(x, y int) (tea.Cmd, bool) {
 
 // The current section's entry is white, bold and underlined
 // (v1.9.1; colour 255, the colour Paulo's stylesheet gives
-// links). The collapsed strip's `>` carries the same style —
-// it reads as a link. The walk selection stays reverse video
-// and covers this style where the two marks coincide.
+// links). The walk selection stays reverse video and covers
+// this style where the two marks coincide.
+//
+// The collapse/expand handle chars — the strip's `>` and the
+// open panel's `<` — are white and bold but NOT underlined
+// (v1.9.3): they are controls, not links, and lose the
+// underline the link style gave them in v1.9.1/v1.9.2.
 const (
 	tocCurrentStyleOn  = "\x1b[38;5;255m\x1b[1m\x1b[4m"
 	tocCurrentStyleOff = "\x1b[0m"
+	tocHandleStyleOn   = "\x1b[38;5;255m\x1b[1m"
 )
 
 // A hovered entry gains a double underline over its normal
@@ -625,6 +644,19 @@ func (m pagerModel) paintTocPanel(view string) string {
 	return strings.Join(lines, "\n")
 }
 
+// tocHandleCell renders the cell one inside the open panel's
+// right border — the right padding column — on a box row: the
+// `<` collapse handle on the vertically middle row (v1.9.2;
+// inside the box since v1.9.3, so the border is unbroken), a
+// blank anywhere else. Panels too narrow for a box have no
+// handle.
+func (m pagerModel) tocHandleCell(row, h, pw int) string {
+	if pw >= 5 && row == h/2 && row != 0 && row != h-1 {
+		return tocHandleStyleOn + "<" + tocCurrentStyleOff
+	}
+	return " "
+}
+
 // tocBoxRow renders one row of the open panel's box (v1.9.1):
 // the top and bottom borders, a padding row inside each, and
 // between them the entry rows — the left and right borders with
@@ -632,17 +664,13 @@ func (m pagerModel) paintTocPanel(view string) string {
 // in from the panel's edge and the entry area is panel width − 4
 // cells wide. Rows past the last entry are blank — in overlay
 // mode they still cover the text beneath. On the vertically
-// middle row the right border cell is the `<` collapse handle
-// (v1.9.2), styled as a link, the counterpart of the strip's
-// `>`; it carries no box of its own.
+// middle row the right padding cell is the `<` collapse handle
+// (v1.9.3 — it sat on the border in v1.9.2), the counterpart of
+// the strip's `>`; it carries no box of its own.
 func (m pagerModel) tocBoxRow(row, h, pw int) string {
 	if pw < 5 {
 		// Too narrow for a box: the entry text takes the row.
 		return "\x1b[0m" + m.tocEntryText(row, pw) + "\x1b[0m"
-	}
-	right := "│"
-	if row == h/2 && row != 0 && row != h-1 {
-		right = tocCurrentStyleOn + "<" + tocCurrentStyleOff
 	}
 	inner := max(0, pw-2)
 	switch {
@@ -651,9 +679,9 @@ func (m pagerModel) tocBoxRow(row, h, pw int) string {
 	case row == h-1:
 		return "\x1b[0m└" + strings.Repeat("─", inner) + "┘\x1b[0m"
 	case row == 1 || row == h-2:
-		return "\x1b[0m│" + strings.Repeat(" ", inner) + right + "\x1b[0m"
+		return "\x1b[0m│" + strings.Repeat(" ", inner-1) + m.tocHandleCell(row, h, pw) + "│\x1b[0m"
 	default:
-		return "\x1b[0m│ " + m.tocEntryText(row-2, max(0, pw-4)) + " " + right + "\x1b[0m"
+		return "\x1b[0m│ " + m.tocEntryText(row-2, max(0, pw-4)) + m.tocHandleCell(row, h, pw) + "│\x1b[0m"
 	}
 }
 
@@ -698,7 +726,8 @@ func (m pagerModel) tocEntryText(erow, w int) string {
 
 // tocStripRow renders one row of the collapsed panel's box
 // (v1.9.1): 3 cells wide, borders included, full height, with a
-// single `>` — styled as a link — on the vertically middle row.
+// single `>` — white and bold, not underlined (v1.9.3) — on
+// the vertically middle row.
 func tocStripRow(row, h int) string {
 	switch {
 	case row == 0:
@@ -706,7 +735,7 @@ func tocStripRow(row, h int) string {
 	case h > 1 && row == h-1:
 		return "\x1b[0m└─┘\x1b[0m"
 	case row == h/2:
-		return "\x1b[0m│" + tocCurrentStyleOn + ">" + tocCurrentStyleOff + "│\x1b[0m"
+		return "\x1b[0m│" + tocHandleStyleOn + ">" + tocCurrentStyleOff + "│\x1b[0m"
 	default:
 		return "\x1b[0m│ │\x1b[0m"
 	}

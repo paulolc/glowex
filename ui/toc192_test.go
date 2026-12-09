@@ -356,14 +356,22 @@ func TestToc192HandlePaintedAndClickCollapses(t *testing.T) {
 	h := m.viewport.Height()
 	pw := m.tocPanelWidth()
 	row := []rune(plainOf(strings.Split(m.View(), "\n")[h/2]))
-	if row[pw-1] != '<' {
-		t.Fatalf("middle row cell %d = %q, want the `<` handle", pw-1, row[pw-1])
+	// v1.9.3: the handle sits one cell inside the box, in the
+	// right padding column; the border cell is an unbroken │.
+	if row[pw-1] != '│' {
+		t.Fatalf("middle row cell %d = %q, want the unbroken right border", pw-1, row[pw-1])
+	}
+	if row[pw-2] != '<' {
+		t.Fatalf("middle row cell %d = %q, want the `<` handle inside the box", pw-2, row[pw-2])
 	}
 	line := strings.Split(m.View(), "\n")[h/2]
-	if !strings.Contains(line, tocCurrentStyleOn+"<") {
-		t.Errorf("the handle is not styled as a link: %q", line)
+	if !strings.Contains(line, tocHandleStyleOn+"<") {
+		t.Errorf("the handle does not carry the (ununderlined) handle style: %q", line)
 	}
-	m = clickAt(m, pw-1, h/2)
+	if strings.Contains(line, tocCurrentStyleOn+"<") {
+		t.Errorf("the handle is underlined; v1.9.3 removed the underline: %q", line)
+	}
+	m = clickAt(m, pw-2, h/2)
 	if m.tocOpen() {
 		t.Error("clicking the `<` handle did not collapse the panel")
 	}
@@ -377,7 +385,7 @@ func TestToc192HandleRestoresEntrySelection(t *testing.T) {
 	if m.tocSel < 0 {
 		t.Fatal("the walk did not enter the panel")
 	}
-	m = clickAt(m, m.tocPanelWidth()-1, m.viewport.Height()/2)
+	m = clickAt(m, m.tocPanelWidth()-2, m.viewport.Height()/2)
 	if m.tocOpen() {
 		t.Fatal("the handle click did not collapse the panel")
 	}

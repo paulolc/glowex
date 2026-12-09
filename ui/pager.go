@@ -547,28 +547,33 @@ const (
 //
 // With no selection, down selects the first visible link and up the
 // last; right pans the text area instead (design B9 — it never
-// selects), and left enters the table-of-contents panel when the
-// document has one (v1.9.1), panning only when it has none. Down
-// or up with no further link in that direction line-scrolls
-// instead (the reading-flow falloff); left or right with no link
-// left on the selected link's line enters the panel or pans, on
-// the same pattern. A move that selects a link outside the
+// selects), and left pans while the text can still move left,
+// entering the table-of-contents panel only at the pan's left
+// limit (v1.9.3). Down or up with no further link in that
+// direction line-scrolls instead (the reading-flow falloff);
+// left or right with no link left on the selected link's line
+// pans or — at the pan's left limit — enters the panel, on the
+// same pattern. A move that selects a link outside the
 // horizontal window pans the minimum amount that brings its
 // fragment into view.
 //
 // The table-of-contents panel's entries are walk stops too
 // (design B1): a selection in the panel moves within it, and
 // left from the text enters the panel — expanding it first when
-// it is collapsed — instead of panning.
+// it is collapsed — once the pan is at its left limit. Pan has
+// priority (v1.9.3): under the v1.9.1 order (panel before pan)
+// a rightward pan could never be undone by keyboard, since
+// right pans only rightward.
 func (m *pagerModel) moveLink(dir linkDir) bool {
 	if m.tocSel >= 0 && m.tocSel < len(m.toc) && m.tocOpen() {
 		return m.moveTocSelection(dir)
 	}
 	if len(m.links) == 0 {
-		// No links to walk: left still enters the panel when
-		// the document has one (v1.9.1); anything else falls
-		// through to the caller's pan.
-		if dir == dirLeft && len(m.toc) > 0 {
+		// No links to walk: left enters the panel when the
+		// document has one — but only at the pan's left limit:
+		// while the text can still pan left, the key pans
+		// instead and falls through to the caller (v1.9.3).
+		if dir == dirLeft && len(m.toc) > 0 && m.hoff == 0 {
 			m.enterTocPanel()
 			return true
 		}
@@ -581,8 +586,8 @@ func (m *pagerModel) moveLink(dir linkDir) bool {
 	sel := m.selIdx
 	if sel < 0 || sel >= len(m.links) || !visible(sel) {
 		// No live selection: down/up enter the page's links;
-		// left enters the panel when the document has one and
-		// pans otherwise; right pans (design B9).
+		// left pans, entering the panel only at the pan's
+		// left limit; right pans (design B9).
 		switch dir {
 		case dirDown:
 			for j := range m.links {
@@ -605,7 +610,9 @@ func (m *pagerModel) moveLink(dir linkDir) bool {
 			}
 			return false
 		case dirLeft:
-			if len(m.toc) > 0 {
+			// Pan has priority: the panel is entered only at
+			// the pan's left limit (v1.9.3).
+			if m.hoff == 0 && len(m.toc) > 0 {
 				m.enterTocPanel()
 			} else {
 				m.panStep(dir)
@@ -667,12 +674,14 @@ func (m *pagerModel) moveLink(dir linkDir) bool {
 		m.pruneSelection()
 		m.syncTocPanel()
 	case dirLeft:
-		// No link further left on this line: the walk enters
-		// the table-of-contents panel when the document has
-		// one (design B1; v1.9.1 — a collapsed panel expands
-		// to admit it); otherwise the key falls through to a
-		// horizontal pan (design B9).
-		if len(m.toc) > 0 {
+		// No link further left on this line: the key pans
+		// while the text can still move left, and the walk
+		// enters the table-of-contents panel only at the
+		// pan's left limit (design B1; v1.9.3 — a collapsed
+		// panel expands to admit it); at the limit in a
+		// document without a panel the pan is a no-op
+		// (design B9).
+		if m.hoff == 0 && len(m.toc) > 0 {
 			m.enterTocPanel()
 		} else {
 			m.panStep(dir)
