@@ -106,8 +106,8 @@ func TestTocNoHeadingsNoPanel(t *testing.T) {
 		if got := m.paintTocPanel("line"); got != "line" {
 			t.Errorf("paintTocPanel changed the view: %q", got)
 		}
-		if strings.Contains(plainOf(m.View()), "›") {
-			t.Error("the strip marker shows for a document without headings")
+		if strings.Contains(plainOf(m.View()), "┌") {
+			t.Error("the strip box shows for a document without headings")
 		}
 	}
 }
@@ -138,10 +138,15 @@ func TestTocWideMarginOpenByDefault(t *testing.T) {
 	if got := m.tocOcclusion(); got != 50 {
 		t.Errorf("occlusion = %d, want 50", got)
 	}
-	// The first panel row shows the first entry, at column 0.
-	first := strings.Split(m.View(), "\n")[0]
-	if !strings.HasPrefix(plainOf(first), "Title") {
-		t.Errorf("view line 0 = %q, want it to start with the Title entry", plainOf(first))
+	// The panel is boxed (v1.9.1): line 0 is the top border,
+	// and the first entry sits two rows down and two cells in —
+	// the border plus the padding inside it.
+	view := strings.Split(m.View(), "\n")
+	if first := plainOf(view[0]); !strings.HasPrefix(first, "┌─") || !strings.HasSuffix(strings.TrimRight(first, " "), "┐") {
+		t.Errorf("view line 0 = %q, want the panel box's top border", first)
+	}
+	if got := plainOf(view[2]); !strings.HasPrefix(got, "│ Title") {
+		t.Errorf("view line 2 = %q, want the Title entry inside the box", got)
 	}
 }
 
@@ -151,12 +156,22 @@ func TestTocNarrowMarginStrip(t *testing.T) {
 		if m.tocOpen() {
 			t.Fatalf("width %d: panel open below the threshold", w)
 		}
-		if got := m.tocOcclusion(); got != 1 {
-			t.Errorf("width %d: occlusion = %d, want the 1-cell strip", w, got)
+		if got := m.tocOcclusion(); got != tocStripWidth {
+			t.Errorf("width %d: occlusion = %d, want the strip box's %d cells", w, got, tocStripWidth)
 		}
-		first := strings.Split(m.View(), "\n")[0]
-		if !strings.HasPrefix(plainOf(first), "›") {
-			t.Errorf("width %d: view line 0 = %q, want the strip marker first", w, plainOf(first))
+		// The collapsed form is a 3-wide box (v1.9.1): borders
+		// at the top and bottom, and a single `>` on the
+		// vertically middle row.
+		view := strings.Split(plainOf(m.View()), "\n")
+		h := m.viewport.Height()
+		if got := view[0]; !strings.HasPrefix(got, "┌─┐") {
+			t.Errorf("width %d: view line 0 = %q, want the strip box's top border", w, got)
+		}
+		if got := view[h-1]; !strings.HasPrefix(got, "└─┘") {
+			t.Errorf("width %d: view line %d = %q, want the strip box's bottom border", w, h-1, got)
+		}
+		if got := view[h/2]; !strings.HasPrefix(got, "│>│") {
+			t.Errorf("width %d: middle view line = %q, want the strip's `>`", w, got)
 		}
 	}
 }
@@ -223,11 +238,15 @@ func TestTocHighlightTracksScrolling(t *testing.T) {
 	if cur+1 < len(m.toc) && m.toc[cur+1].line <= top {
 		t.Errorf("entry %d also governs the top line; current = %d is not the deepest", cur+1, cur)
 	}
-	// The highlighted entry is painted bold at its panel row.
-	row := cur - m.tocOffset
+	// The highlighted entry is painted white, bold and
+	// underlined (v1.9.1) at its panel row — two rows below
+	// its entry index, past the box's border and padding row.
+	row := cur - m.tocOffset + 2
 	line := strings.Split(m.View(), "\n")[row]
-	if !strings.Contains(line, "\x1b[1m") {
-		t.Errorf("panel row %d lacks the bold highlight: %q", row, line)
+	for _, code := range []string{"\x1b[38;5;255m", "\x1b[1m", "\x1b[4m"} {
+		if !strings.Contains(line, code) {
+			t.Errorf("panel row %d lacks the current-section style %q: %q", row, code, line)
+		}
 	}
 	if !strings.Contains(plainOf(line), m.toc[cur].text) {
 		t.Errorf("panel row %d = %q, want the current entry %q", row, plainOf(line), m.toc[cur].text)
@@ -324,20 +343,19 @@ func TestTocWalkEnterMoveFollow(t *testing.T) {
 	if m.selIdx < 0 {
 		t.Fatal("down selected no text link")
 	}
-	linkLine := m.links[m.selIdx].line
 
-	// Left from the text link enters the panel at the entry
-	// nearest the link's row.
+	// Left from the text link enters the panel, landing on the
+	// current visible section's entry (v1.9.1).
 	m, _ = m.update(left)
 	if m.tocSel < 0 || m.selIdx != -1 {
 		t.Fatalf("left did not enter the panel: tocSel=%d selIdx=%d", m.tocSel, m.selIdx)
 	}
-	want := m.tocOffset + (linkLine - m.viewport.YOffset())
-	if want >= len(m.toc) {
-		want = len(m.toc) - 1
+	want := m.tocCurrent()
+	if want < 0 {
+		want = 0
 	}
 	if m.tocSel != want {
-		t.Errorf("entered at entry %d, want %d (nearest the link's row)", m.tocSel, want)
+		t.Errorf("entered at entry %d, want %d (the current section)", m.tocSel, want)
 	}
 
 	// Down and up move entry to entry.
@@ -466,7 +484,7 @@ func TestTocOverlayCollapseTriggers(t *testing.T) {
 
 	// Following an entry collapses the overlay.
 	m = open(m)
-	m = click(m, 3, 1) // panel row 1: the Alpha entry
+	m = click(m, 3, 3) // entry row 1 (Alpha), below the box's border and padding rows
 	if m.tocOpen() {
 		t.Error("following an entry did not collapse the overlay")
 	}
@@ -519,10 +537,10 @@ func TestTocStripClickExpands(t *testing.T) {
 }
 
 func TestTocPanelIndependentScrolling(t *testing.T) {
-	// Viewport height 13, 41 entries: the panel must scroll to
-	// keep the walk selection visible.
+	// 41 entries, fewer visible rows than entries: the panel
+	// must scroll to keep the walk selection visible.
 	m := renderTocPager(t, tocLongBody(40), 300, 14)
-	h := m.viewport.Height()
+	h := m.tocVisibleRows()
 	m, _ = m.update(tea.KeyPressMsg{Code: tea.KeyDown}) // text link
 	m, _ = m.update(tea.KeyPressMsg{Code: tea.KeyLeft}) // into the panel
 	if m.tocSel < 0 {
@@ -593,11 +611,15 @@ func TestTocPanLeavesPanelFixed(t *testing.T) {
 	if !m.linkVisibleX(0) {
 		t.Error("the link is still not visible after the corrective pan")
 	}
-	// With the text panned, the panel still starts at column 0.
+	// With the text panned, the panel still starts at column 0:
+	// its box border is on line 0 and the Title entry inside it.
 	m.hoff = 60
 	m.refreshContent()
-	first := strings.Split(m.View(), "\n")[0]
-	if !strings.HasPrefix(plainOf(first), "Title") {
-		t.Errorf("panned view line 0 = %q, want the panel's Title entry at column 0", plainOf(first))
+	view := strings.Split(m.View(), "\n")
+	if first := plainOf(view[0]); !strings.HasPrefix(first, "┌─") {
+		t.Errorf("panned view line 0 = %q, want the panel box's top border at column 0", first)
+	}
+	if entry := plainOf(view[2]); !strings.HasPrefix(entry, "│ Title") {
+		t.Errorf("panned view line 2 = %q, want the panel's Title entry at column 0", entry)
 	}
 }

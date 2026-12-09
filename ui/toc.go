@@ -19,14 +19,19 @@ import (
 // The panel lives in the rendered content's left margin when
 // the margin is wide enough — at least toc_min_margin columns
 // (default 50) — open by default, its width the margin itself,
-// the text unmoved. Below that it collapses to a highlighted
-// clickable single column at the left edge, and expanding it
-// opens it over the text (overlay mode). `t` toggles it in any
-// state; a manual toggle overrides the space rule for the
-// document until it is closed, is never stored in history or
-// the session, and a resize does not override it. A document
-// without headings (a code document included) has no panel and
-// no strip.
+// the text unmoved. Below that it collapses to a 3-wide box at
+// the left edge (v1.9.1: borders included, a lone `>` at its
+// middle height), and expanding it opens it over the text
+// (overlay mode). `t` toggles it in any state; a manual toggle
+// overrides the space rule for the document until it is closed,
+// is never stored in history or the session, and a resize does
+// not override it. A document without headings (a code document
+// included) has no panel and no strip.
+//
+// The open panel is boxed (v1.9.1): a light single-line border
+// on all four sides, full viewport height and the panel's
+// width, with entry text padded one cell from the edges inside
+// the border.
 //
 // The panel is composited at View time, after the pan transform
 // (design B9): it occupies the margin/strip columns independently
@@ -120,6 +125,10 @@ func (m *pagerModel) tocPanelWidth() int {
 	return min(m.tocMinMargin(), m.viewport.Width())
 }
 
+// tocStripWidth is the collapsed panel's width in cells: a
+// 3-wide box, borders included (v1.9.1).
+const tocStripWidth = 3
+
 // tocOcclusion is the width of the left-edge region the panel
 // or its strip occupies. Text under it is not visible, so the
 // link walk's horizontal window starts past it (design B9/B1).
@@ -130,7 +139,23 @@ func (m *pagerModel) tocOcclusion() int {
 	if m.tocOpen() {
 		return m.tocPanelWidth()
 	}
-	return 1 // the collapsed strip
+	return tocStripWidth // the collapsed strip's box
+}
+
+// tocVisibleRows is the number of entry rows the open panel
+// shows: the viewport's height minus the box's top and bottom
+// borders and the padding rows inside them (v1.9.1). A panel
+// too narrow for a box (under 5 cells) shows entries on every
+// row instead.
+func (m *pagerModel) tocVisibleRows() int {
+	h := m.viewport.Height()
+	if m.tocOpen() && m.tocPanelWidth() >= 5 {
+		h -= 4
+	}
+	if h < 1 {
+		return 1
+	}
+	return h
 }
 
 // tocCurrent is the entry for the section currently visible:
@@ -150,11 +175,10 @@ func (m *pagerModel) tocCurrent() int {
 
 // clampTocOffset keeps the panel's scroll offset in range.
 func (m *pagerModel) clampTocOffset() {
-	h := m.viewport.Height()
-	if h <= 0 {
+	if m.viewport.Height() <= 0 {
 		return
 	}
-	if maxOff := max(0, len(m.toc)-h); m.tocOffset > maxOff {
+	if maxOff := max(0, len(m.toc)-m.tocVisibleRows()); m.tocOffset > maxOff {
 		m.tocOffset = maxOff
 	}
 	if m.tocOffset < 0 {
@@ -174,7 +198,7 @@ func (m *pagerModel) syncTocPanel() {
 		m.tocCur = cur
 		m.tocFree = false
 	}
-	if h := m.viewport.Height(); h > 0 && !m.tocFree {
+	if h := m.tocVisibleRows(); m.viewport.Height() > 0 && !m.tocFree {
 		anchor := m.tocCur
 		if m.tocSel >= 0 {
 			anchor = m.tocSel
@@ -207,6 +231,7 @@ func (m *pagerModel) syncTocAfterScroll(yBefore int) {
 // the offset derives from the anchoring rules.
 func (m *pagerModel) resetTocPanel() {
 	m.tocSel = -1
+	m.tocSavedSel = -1
 	m.tocOffset = 0
 	m.tocOverride = tocOvrAuto
 	m.tocFree = false
@@ -272,52 +297,56 @@ func (m *pagerModel) moveTocSelection(dir linkDir) bool {
 	return true
 }
 
-// leaveTocPanel returns the walk to the text: the selection
-// lands on the visible text link nearest the entry's screen
-// row, without following it. Leaving in overlay mode collapses
-// the panel — a settled trigger.
+// leaveTocPanel returns the walk to the text, restoring the
+// selection that was current when the panel was entered —
+// exactly, including there having been none (v1.9.1). Leaving
+// in overlay mode collapses the panel — a settled trigger.
 func (m *pagerModel) leaveTocPanel() {
-	row := m.tocSel - m.tocOffset
 	overlay := m.tocOverlay()
 	m.tocSel = -1
 	if overlay {
 		m.tocOverride = tocOvrClosed
 	}
-	target := m.viewport.YOffset() + row
-	top := m.viewport.YOffset()
-	bottom := top + m.viewport.Height()
-	best := -1
-	bestDist, bestLine := 0, 0
-	for j, l := range m.links {
-		if !l.visibleIn(top, bottom) {
-			continue
-		}
-		d := abs(l.line - target)
-		if best < 0 || d < bestDist || (d == bestDist && l.line < bestLine) {
-			best, bestDist, bestLine = j, d, l.line
-		}
-	}
-	if best >= 0 {
-		m.selIdx = best
-		m.ensureSelectionVisibleX()
-		m.refreshContent()
-	}
+	m.restoreTocSelection()
 }
 
-// enterTocPanel moves the walk from a text link into the open
-// panel, landing on the entry nearest the link's screen row.
-// It replaces the horizontal pan the Left key would otherwise
-// fall through to (design B9) while the panel is open.
-func (m *pagerModel) enterTocPanel(fromLine int) {
-	row := fromLine - m.viewport.YOffset()
-	idx := m.tocOffset + row
+// restoreTocSelection puts back the text selection remembered
+// when the walk entered the panel (design B1, v1.9.1): the
+// exits that restore are Right and Esc-dismiss in overlay
+// mode. The text cannot scroll or pan while the walk is in
+// the panel, so the remembered link is exactly where it was.
+func (m *pagerModel) restoreTocSelection() {
+	m.selIdx = m.tocSavedSel
+	if m.selIdx >= len(m.links) {
+		m.selIdx = -1
+	}
+	if m.selIdx >= 0 {
+		m.ensureSelectionVisibleX()
+	}
+	m.refreshContent()
+}
+
+// enterTocPanel moves the walk into the panel, remembering the
+// text selection current at this moment for the restoring
+// exits (v1.9.1). A collapsed panel expands to admit the walk —
+// in overlay mode where the margin cannot hold it. The
+// selection lands on the current visible section's entry (the
+// first entry when the view precedes every heading). Entry
+// replaces the horizontal pan the Left key would otherwise fall
+// through to (design B9).
+func (m *pagerModel) enterTocPanel() {
+	if len(m.toc) == 0 {
+		return
+	}
+	m.tocSavedSel = m.selIdx
+	if !m.tocOpen() {
+		m.tocOverride = tocOvrOpen
+	}
+	m.selIdx = -1
+	idx := m.tocCurrent()
 	if idx < 0 {
 		idx = 0
 	}
-	if idx >= len(m.toc) {
-		idx = len(m.toc) - 1
-	}
-	m.selIdx = -1
 	m.tocSel = idx
 	m.tocFree = false
 	m.syncTocPanel()
@@ -342,6 +371,23 @@ func (m *pagerModel) followTocEntry(idx int) (tea.Cmd, bool) {
 	return m.jumpToLine(line)
 }
 
+// tocEntryAtRow maps a screen row to the panel entry shown on
+// it, or -1: the box's border rows and padding rows carry no
+// entry (v1.9.1).
+func (m *pagerModel) tocEntryAtRow(y int) int {
+	erow := y
+	if m.tocPanelWidth() >= 5 {
+		erow = y - 2 // the top border and the padding row
+	}
+	if erow < 0 || erow >= m.tocVisibleRows() {
+		return -1
+	}
+	if idx := m.tocOffset + erow; idx >= 0 && idx < len(m.toc) {
+		return idx
+	}
+	return -1
+}
+
 // tocPressAt records a left-button press that landed on the
 // panel, its strip, or — in overlay mode — on the text, and
 // reports whether the press was claimed. A claimed press never
@@ -353,13 +399,13 @@ func (m *pagerModel) tocPressAt(x, y int) bool {
 	switch {
 	case m.tocOpen() && x < m.tocPanelWidth():
 		m.tocPressRow = y
-		if m.tocOffset+y < len(m.toc) {
+		if m.tocEntryAtRow(y) >= 0 {
 			m.tocPress = tocPressEntry
 		} else {
 			m.tocPress = tocPressBlank
 		}
 		return true
-	case !m.tocOpen() && x == 0:
+	case !m.tocOpen() && x < tocStripWidth:
 		m.tocPress = tocPressStrip
 		m.tocPressRow = y
 		return true
@@ -380,7 +426,7 @@ func (m *pagerModel) tocReleaseAt(x, y int) (tea.Cmd, bool) {
 	m.tocPress = tocPressNone
 	switch kind {
 	case tocPressStrip:
-		if x == 0 {
+		if x < tocStripWidth {
 			m.tocOverride = tocOvrOpen
 			m.tocFree = false
 			m.syncTocPanel()
@@ -388,7 +434,7 @@ func (m *pagerModel) tocReleaseAt(x, y int) (tea.Cmd, bool) {
 		return nil, true
 	case tocPressEntry:
 		if y == row && x < m.tocPanelWidth() {
-			if idx := m.tocOffset + row; idx < len(m.toc) {
+			if idx := m.tocEntryAtRow(row); idx >= 0 {
 				return m.followTocEntry(idx)
 			}
 		}
@@ -401,6 +447,16 @@ func (m *pagerModel) tocReleaseAt(x, y int) (tea.Cmd, bool) {
 	}
 	return nil, false
 }
+
+// The current section's entry is white, bold and underlined
+// (v1.9.1; colour 255, the colour Paulo's stylesheet gives
+// links). The collapsed strip's `>` carries the same style —
+// it reads as a link. The walk selection stays reverse video
+// and covers this style where the two marks coincide.
+const (
+	tocCurrentStyleOn  = "\x1b[38;5;255m\x1b[1m\x1b[4m"
+	tocCurrentStyleOff = "\x1b[0m"
+)
 
 // paintTocPanel composites the panel — or, collapsed, its
 // strip — into the viewport's painted lines. It runs at View
@@ -424,43 +480,81 @@ func (m pagerModel) paintTocPanel(view string) string {
 			return view
 		}
 		for r := 0; r < h && r < len(lines); r++ {
-			lines[r] = replaceCells(lines[r], 0, pw, m.tocRowText(r, pw))
+			lines[r] = replaceCells(lines[r], 0, pw, m.tocBoxRow(r, h, pw))
 		}
 		return strings.Join(lines, "\n")
 	}
-	// Collapsed: the highlighted strip down the left edge — a
-	// `›` marker per row.
-	cell := "\x1b[0m" + revVideoOn + "›" + revVideoOff + "\x1b[0m"
+	// Collapsed: the strip's 3-wide box down the left edge.
 	for r := 0; r < h && r < len(lines); r++ {
-		lines[r] = replaceCells(lines[r], 0, 1, cell)
+		lines[r] = replaceCells(lines[r], 0, tocStripWidth, tocStripRow(r, h))
 	}
 	return strings.Join(lines, "\n")
 }
 
-// tocRowText renders one panel row: the entry at that row,
-// indented by level, truncated plainly at the panel's edge and
-// padded to the panel's width. The entry the walk is on is
-// reverse video, as a selected link is; the current section's
-// entry is bold. Rows past the last entry are blank — in
-// overlay mode they still cover the text beneath.
-func (m pagerModel) tocRowText(row, pw int) string {
-	idx := m.tocOffset + row
+// tocBoxRow renders one row of the open panel's box (v1.9.1):
+// the top and bottom borders, a padding row inside each, and
+// between them the entry rows — the left and right borders with
+// one cell of padding inside them, so entry text sits two cells
+// in from the panel's edge and the entry area is panel width − 4
+// cells wide. Rows past the last entry are blank — in overlay
+// mode they still cover the text beneath.
+func (m pagerModel) tocBoxRow(row, h, pw int) string {
+	if pw < 5 {
+		// Too narrow for a box: the entry text takes the row.
+		return "\x1b[0m" + m.tocEntryText(row, pw) + "\x1b[0m"
+	}
+	inner := max(0, pw-2)
+	switch {
+	case row == 0:
+		return "\x1b[0m┌" + strings.Repeat("─", inner) + "┐\x1b[0m"
+	case row == h-1:
+		return "\x1b[0m└" + strings.Repeat("─", inner) + "┘\x1b[0m"
+	case row == 1 || row == h-2:
+		return "\x1b[0m│" + strings.Repeat(" ", inner) + "│\x1b[0m"
+	default:
+		return "\x1b[0m│ " + m.tocEntryText(row-2, max(0, pw-4)) + " │\x1b[0m"
+	}
+}
+
+// tocEntryText renders one entry row's text at the given width:
+// the entry indented by level, truncated plainly at the edge
+// and padded to the width. The entry the walk is on is reverse
+// video, as a selected link is; the current section's entry is
+// white, bold and underlined.
+func (m pagerModel) tocEntryText(erow, w int) string {
+	idx := m.tocOffset + erow
 	if idx < 0 || idx >= len(m.toc) {
-		return "\x1b[0m" + strings.Repeat(" ", pw) + "\x1b[0m"
+		return strings.Repeat(" ", w)
 	}
 	e := m.toc[idx]
 	plain := strings.Repeat(" ", (e.level-1)*2) + e.text
-	if w := runewidth.StringWidth(plain); w > pw {
-		plain = cellSlice(plain, 0, pw)
-	} else if w < pw {
-		plain += strings.Repeat(" ", pw-w)
+	if width := runewidth.StringWidth(plain); width > w {
+		plain = cellSlice(plain, 0, w)
+	} else if width < w {
+		plain += strings.Repeat(" ", w-width)
 	}
 	switch {
 	case idx == m.tocSel:
-		return "\x1b[0m" + revVideoOn + plain + revVideoOff + "\x1b[0m"
+		return revVideoOn + plain + revVideoOff
 	case idx == m.tocCurrent():
-		return "\x1b[0m\x1b[1m" + plain + "\x1b[0m"
+		return tocCurrentStyleOn + plain + tocCurrentStyleOff
 	default:
-		return "\x1b[0m" + plain + "\x1b[0m"
+		return plain
+	}
+}
+
+// tocStripRow renders one row of the collapsed panel's box
+// (v1.9.1): 3 cells wide, borders included, full height, with a
+// single `>` — styled as a link — on the vertically middle row.
+func tocStripRow(row, h int) string {
+	switch {
+	case row == 0:
+		return "\x1b[0m┌─┐\x1b[0m"
+	case h > 1 && row == h-1:
+		return "\x1b[0m└─┘\x1b[0m"
+	case row == h/2:
+		return "\x1b[0m│" + tocCurrentStyleOn + ">" + tocCurrentStyleOff + "│\x1b[0m"
+	default:
+		return "\x1b[0m│ │\x1b[0m"
 	}
 }

@@ -155,6 +155,7 @@ type pagerModel struct {
 	toc         []tocEntry
 	margin      int
 	tocSel      int // entry the link walk is on; -1 when it is in the text
+	tocSavedSel int // text selection remembered at panel entry (v1.9.1)
 	tocOffset   int // first entry shown in the panel
 	tocOverride tocOverride
 	tocFree     bool // the panel was scrolled by hand; auto-anchoring is suspended
@@ -170,13 +171,14 @@ func newPagerModel(common *commonModel) pagerModel {
 	vp := viewport.New()
 
 	m := pagerModel{
-		common:   common,
-		state:    pagerStateBrowse,
-		viewport: vp,
-		selIdx:   -1,
-		histIdx:  -1,
-		tocSel:   -1,
-		tocCur:   -2,
+		common:      common,
+		state:       pagerStateBrowse,
+		viewport:    vp,
+		selIdx:      -1,
+		histIdx:     -1,
+		tocSel:      -1,
+		tocSavedSel: -1,
+		tocCur:      -2,
 	}
 	m.initWatcher()
 	return m
@@ -531,22 +533,32 @@ const (
 // scrolling.
 //
 // With no selection, down selects the first visible link and up the
-// last; left and right pan the text area instead (design B9 — they
-// never select). Down or up with no further link in that direction
-// line-scrolls instead (the reading-flow falloff); left or right with
-// no link left on the selected link's line pans, on the same pattern.
-// A move that selects a link outside the horizontal window pans the
-// minimum amount that brings its fragment into view.
+// last; right pans the text area instead (design B9 — it never
+// selects), and left enters the table-of-contents panel when the
+// document has one (v1.9.1), panning only when it has none. Down
+// or up with no further link in that direction line-scrolls
+// instead (the reading-flow falloff); left or right with no link
+// left on the selected link's line enters the panel or pans, on
+// the same pattern. A move that selects a link outside the
+// horizontal window pans the minimum amount that brings its
+// fragment into view.
 //
-// While the table-of-contents panel is open (design B1) its entries
-// are walk stops too: a selection in the panel moves within it, and
-// left from a text link enters the panel at the entry nearest the
-// link's row instead of panning.
+// The table-of-contents panel's entries are walk stops too
+// (design B1): a selection in the panel moves within it, and
+// left from the text enters the panel — expanding it first when
+// it is collapsed — instead of panning.
 func (m *pagerModel) moveLink(dir linkDir) bool {
 	if m.tocSel >= 0 && m.tocSel < len(m.toc) && m.tocOpen() {
 		return m.moveTocSelection(dir)
 	}
 	if len(m.links) == 0 {
+		// No links to walk: left still enters the panel when
+		// the document has one (v1.9.1); anything else falls
+		// through to the caller's pan.
+		if dir == dirLeft && len(m.toc) > 0 {
+			m.enterTocPanel()
+			return true
+		}
 		return false
 	}
 	top := m.viewport.YOffset()
@@ -556,7 +568,8 @@ func (m *pagerModel) moveLink(dir linkDir) bool {
 	sel := m.selIdx
 	if sel < 0 || sel >= len(m.links) || !visible(sel) {
 		// No live selection: down/up enter the page's links;
-		// left/right pan (design B9).
+		// left enters the panel when the document has one and
+		// pans otherwise; right pans (design B9).
 		switch dir {
 		case dirDown:
 			for j := range m.links {
@@ -578,6 +591,13 @@ func (m *pagerModel) moveLink(dir linkDir) bool {
 				}
 			}
 			return false
+		case dirLeft:
+			if len(m.toc) > 0 {
+				m.enterTocPanel()
+			} else {
+				m.panStep(dir)
+			}
+			return true
 		default:
 			m.panStep(dir)
 			return true
@@ -634,12 +654,13 @@ func (m *pagerModel) moveLink(dir linkDir) bool {
 		m.pruneSelection()
 		m.syncTocPanel()
 	case dirLeft:
-		// No link further left on this line: while the
-		// table-of-contents panel is open the walk enters it
-		// (design B1); otherwise the key falls through to a
+		// No link further left on this line: the walk enters
+		// the table-of-contents panel when the document has
+		// one (design B1; v1.9.1 — a collapsed panel expands
+		// to admit it); otherwise the key falls through to a
 		// horizontal pan (design B9).
-		if m.tocOpen() {
-			m.enterTocPanel(cur.line)
+		if len(m.toc) > 0 {
+			m.enterTocPanel()
 		} else {
 			m.panStep(dir)
 		}
@@ -1056,9 +1077,16 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 				// In overlay mode Esc first collapses the
 				// table-of-contents panel (design B1) —
 				// dismiss-first, the standing pattern, before
-				// it can mean history Previous.
+				// it can mean history Previous. When the walk
+				// is in the panel, the dismissal also restores
+				// the text selection remembered at entry
+				// (v1.9.1).
 				if m.tocOverlay() {
+					inPanel := m.tocSel >= 0 && m.tocSel < len(m.toc)
 					m.collapseTocPanel()
+					if inPanel {
+						m.restoreTocSelection()
+					}
 					return m, nil
 				}
 				// Esc is history Previous (design B6): one stop
@@ -1155,7 +1183,7 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 			if m.moveLink(dirLeft) {
 				return m, nil
 			}
-			// No links at all: the key pans (design B9).
+			// No links and no panel: the key pans (design B9).
 			m.panStep(dirLeft)
 			return m, nil
 

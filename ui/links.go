@@ -581,6 +581,16 @@ func buildLinkBuild(content string, links []glamour.Link, a *sourceAnalysis, mar
 	})
 
 	if a != nil {
+		// Plain offsets at which each rendered line starts, for
+		// the heading search below.
+		lineStart := make([]int, len(plainLines)+1)
+		off := 0
+		for i, ln := range plainLines {
+			lineStart[i] = off
+			off += len(ln) + 1
+		}
+		lineStart[len(plainLines)] = off
+
 		hcursor := 0
 		for _, h := range a.headings {
 			text := h.renderText
@@ -590,7 +600,7 @@ func buildLinkBuild(content string, links []glamour.Link, a *sourceAnalysis, mar
 			if text == "" {
 				continue
 			}
-			pos, end, ok := findMatch(pm.plain, hcursor, text)
+			pos, end, ok := findHeading(pm, lineStart, hcursor, text)
 			if !ok {
 				continue
 			}
@@ -684,6 +694,51 @@ func findMatch(plain string, from int, needle string) (int, int, bool) {
 			return s, end, true
 		}
 		start = s + 1
+	}
+	return 0, 0, false
+}
+
+// findHeading locates a heading's rendered text in the plain
+// content, searching from plain offset `from`. A heading's text
+// can also occur in prose — a section's opening paragraph often
+// names the subsections below it — and the first such occurrence
+// is not the heading: a jump to it lands in the section text
+// instead of on the title (v1.9.1). Candidates are therefore
+// preferred in order: a match that stands as its line's whole
+// content, behind nothing but the line's indent and the markdown
+// '#' prefix — a heading as glamour renders it; then a match
+// merely at such a line start; then the first match of any kind,
+// the historical behaviour, kept as the fallback when no
+// candidate looks like a heading.
+func findHeading(pm plainMap, lineStart []int, from int, needle string) (int, int, bool) {
+	plain := pm.plain
+	var firstAny, firstStart *[2]int
+	for from <= len(plain) {
+		s, e, ok := findMatch(plain, from, needle)
+		if !ok {
+			break
+		}
+		if firstAny == nil {
+			firstAny = &[2]int{s, e}
+		}
+		line := pm.lineOfPlain[s]
+		prefix := strings.ReplaceAll(plain[lineStart[line]:s], " ", "")
+		if prefix == "" || strings.Trim(prefix, "#") == "" {
+			if firstStart == nil {
+				firstStart = &[2]int{s, e}
+			}
+			endLine := pm.lineOfPlain[e-1]
+			if strings.Trim(plain[e:lineStart[endLine+1]-1], " ") == "" {
+				return s, e, true
+			}
+		}
+		from = s + 1
+	}
+	if firstStart != nil {
+		return firstStart[0], firstStart[1], true
+	}
+	if firstAny != nil {
+		return firstAny[0], firstAny[1], true
 	}
 	return 0, 0, false
 }
