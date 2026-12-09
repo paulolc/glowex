@@ -490,7 +490,7 @@ a name and orders it.
 ### B1 — Table of contents: the side panel (B13 merged into this item)
 
 Status: done (v1.9.0, Dec 9, 2026; navbar refinements in
-v1.9.1, same day). B13 merged into B1 by
+v1.9.1 and v1.9.2, same day). B13 merged into B1 by
 Paulo, Dec 9, 2026; the panel's behaviour and all its
 refinement questions were settled the same day, Paulo
 accepting Ada's recommendations.
@@ -594,6 +594,90 @@ day):
    overlay mode. Following an entry and clicking the text do
    not restore — the first is a navigation, the second does
    its own work.
+
+Fixes delivered in v1.9.2 (issues reported by Paulo against
+v1.9.1, Dec 9, 2026; diagnosed and implemented the same day):
+
+1. Navigating to another page empties the navbar instead of
+   filling it with the loaded page's TOC. Diagnosed: same
+   root cause as item 3 — the loaded page's H2–H6 headings
+   are dropped at build time under Paulo's stylesheet, so a
+   page whose headings are all H2+ (a wiki subpage) yields an
+   empty TOC and no panel at all; the navigation and paint
+   paths are innocent.
+2. The navbar box sits immediately against the text; there
+   should be at least one column of separation between the
+   box and the left edge of the main text panel. As
+   delivered: the gap is taken from the panel's footprint —
+   in margin mode the box is the margin minus one and the
+   walk's occlusion is unchanged; the strip's footprint is
+   3 + 1 (occlusion 4); in overlay mode the box keeps its
+   width and the text showing past it is the separation.
+3. Some deeper subsections are missing from the navbar
+   (evidence: Paulo's screenshot of his Knowledge Base Index
+   — the panel lists Parts A–C but not the
+   TELCO-AUTONOMOUS-NETWORKS subsection visible in the text
+   under Part B). Diagnosed root cause (shared with item 1):
+   Paulo's stylesheet sets `"upper": true` on the base
+   `heading` style, which uppercases every heading level in
+   the render, but the source analysis models that transform
+   only for H1 (`headingInfo.renderText`, ui/implicit.go) — so
+   findHeading never locates a mixed-case H2–H6 in the
+   rendered text, and the heading loop in buildLinkBuild
+   skips both the TOC entry and the anchor assignment. Side
+   effects: every H2–H6 `#anchor` is dead under this
+   stylesheet ("No such anchor"), and a dropped heading whose
+   authored text occurs in prose survives via the first-match
+   fallback pointing at the prose line (the screenshot's
+   "work-assignment" entry — its jump lands on the prose
+   occurrence, not the heading). Smallest fix surface: thread
+   the effective per-level Upper flags from glamourRender
+   into analyzeSource and uppercase renderText for any level
+   whose effective style uppercases. Separately, headings
+   inside blockquotes and list items are excluded from the
+   TOC by design (isSection requires a Document parent) —
+   changing that is a decision for Paulo, not part of this
+   fix.
+4. The navbar should expand automatically when the terminal
+   resizes and there is now space to accommodate it — the
+   space rule was evaluated only when a document loaded, and
+   a transient override (a strip click, a walk entry, an
+   overlay dismissal) stuck like a manual toggle. As
+   delivered: on resize the panel follows the space rule in
+   both directions for a document whose panel was never
+   manually toggled, and a panel open as an overlay docks
+   into the margin when space appears (a panel selection in
+   progress survives docking; a space-rule collapse under
+   the walk returns it to the text with its entry selection
+   restored). The manual toggle that wins over resize until
+   the document closes is the `t` key alone (`tocManual`);
+   strip clicks, walk entries and dismissals are transient
+   and are re-evaluated at the next resize.
+5. The expanded navbar carries a `<` collapse handle — the
+   counterpart of the strip's `>`, but with no box of its own.
+   Interpretation (Ada's): the `<` sits on the panel's right
+   border at the vertically middle row, styled as a link, in
+   both margin and overlay mode; clicking it collapses the
+   panel.
+6. Clicking an empty area of the navbar — anywhere in the
+   panel that is not a section entry — collapses it.
+   Interpretation (Ada's): an entry's whole row inside the
+   border counts as the entry (the established hit-testing);
+   the border, the padding and blank rows below the last
+   entry are empty area. Applies in both modes (to the strip
+   in margin mode). As a non-navigating dismissal it restores
+   the entry selection, like Esc-dismiss under the v1.9.1
+   rules.
+7. Hovering a navbar entry with the mouse should mark it the
+   way a hyperlink is marked — Paulo suggests a double
+   underline. Interpretation (Ada's): the hovered entry gains
+   a double underline on top of its normal styling; hover is
+   a mouse-only visual and does not move the walk selection.
+   Feasibility note: hover needs the terminal to report
+   no-button mouse motion (all-motion reporting); where the
+   terminal does not, hover simply never appears and clicks
+   are unaffected. Scope is the navbar's entries; text
+   hyperlinks do not gain a hover state under this item.
 
 ### B3 — http/s links: load web pages in the pager, HTML converted to Markdown
 

@@ -1123,6 +1123,123 @@ capability is a PATCH bump). The source default of the
 `Version` variable in `main.go` is `1.9.1`. No git tag is
 created before acceptance.
 
+## v1.9.2 — Navbar fixes (backlog B1)
+
+Seven items reported by Paulo against v1.9.1 on Dec 9, 2026;
+the first and third share one root cause, diagnosed before
+the round.
+
+**Case-transformed headings (items 1 and 3).** Paulo's
+stylesheet sets `upper: true` on the base `heading` style,
+which glamour's cascade applies to every heading level, so
+the render uppercases H2–H6 as well as H1. The source
+analysis modelled that transform only for H1 — the pager's
+own `WithH1Uppercase` — so `findHeading` searched the
+rendered text for the authored mixed-case text of every
+deeper heading, never found it, and the heading loop in
+`buildLinkBuild` skipped both the heading's anchor and its
+table-of-contents entry. A page whose headings are all H2+
+(a wiki subpage) therefore produced an empty panel — the
+"navbar empties on navigation" report — and every H2–H6
+`#anchor` under the stylesheet was dead. A dropped heading
+whose authored text occurred in prose survived through
+`findHeading`'s first-match fallback, pointing at the prose
+line. The fix threads the effective per-level `Upper` flags —
+base `heading` block plus the `h1`–`h6` overrides, resolved
+as glamour resolves them, by `utils.HeadingUpperFlags` — from
+`glamourRender` into `analyzeSource`, which now records each
+heading's rendered form at any flagged level (links inside
+such headings are recorded in the rendered case too). TOC
+entries, anchors and title-first landings are repaired
+together. Headings inside blockquotes and list items remain
+excluded from the TOC by design (`isSection` requires a
+document-level heading); that rule was not changed.
+
+**Separation column (item 2).** A blank column now sits
+between the navbar box and the text, taken from the panel's
+own footprint — the text never moves. In margin mode the box
+is the margin minus one column (`tocPanelWidth`), and the
+footprint the walk reads (`tocOcclusion`) is unchanged at
+the full margin. The collapsed strip's footprint becomes
+3 + 1: its box plus a blanked gap column beside it, occlusion
+4. In overlay mode the box keeps its width and reserves
+nothing — the text showing past the box is the separation
+there.
+
+**Resize follows the space rule (item 4).** The space rule
+was evaluated when a document loaded and whenever state was
+read, but a sticky override outlived its occasion: a strip
+click, a walk entry, or an overlay dismissal set the same
+override as the `t` key, so widening the terminal after
+dismissing an overlay never reopened the panel. The override
+is now split from the mandate: `tocManual` is set by the `t`
+key alone, and a resize resets any non-manual override to
+the space rule, which the re-render's fresh margin then
+decides in both directions — the panel expands when the
+margin reaches `toc_min_margin`, collapses when it falls
+below, and a panel open as an overlay docks into the margin
+when space appears. A walk selection inside the panel
+survives docking; if the space rule instead collapses the
+panel under the walk, the walk returns to the text with the
+selection it held at entry restored (the strip never holds a
+selection). A `t` toggle still wins over every resize until
+the document closes.
+
+**The `<` handle (item 5) and empty-area clicks (item 6).**
+The open panel's right border carries a `<` at the
+vertically middle row, styled as a link — the counterpart of
+the strip's `>`, with no box of its own. Clicking it
+collapses the panel. So does a click anywhere in the panel
+that is not an entry: the border columns (even on an entry's
+row), the padding, and the blank rows below the last entry
+are empty area, while an entry's row inside the border
+remains the entry. Both are non-navigating dismissals: when
+the walk is in the panel they restore the text selection
+remembered at entry, as Esc-dismiss does. A blank-area press
+released outside the panel cancels, as a dragged-off entry
+click does.
+
+**Hover (item 7).** An entry under the mouse gains a double
+underline (SGR 4:2) over its normal styling — on the current
+section's entry the double underline replaces its single
+one. Hover is a mouse-only visual: it never moves the walk
+selection, and it clears when the pointer leaves the entry
+or the panel. It needs no-button motion, so mouse reporting
+moves from cell motion to all motion — the standard
+renderer's `MouseModeAllMotion`, and the raw (text-sizing)
+painter's enable sequence from 1002 to 1003. Button motion,
+and with it click-to-follow and drag selection, is reported
+exactly as before; a terminal that reports no motion simply
+never shows a hover.
+
+Tests: `ui/toc192_test.go` (mixed-case H2/H3 under an
+uppercasing style reaching the TOC at their rendered heading
+lines, their anchors resolving to the same lines, an anchor
+follow jumping title-first, and a prose mention not
+capturing an entry; the gap cell in the painted view in
+margin and strip modes, and no gap reserved in overlay mode;
+resize expanding and collapsing, overlay docking, reopening
+after a dismissal, the `t` mandate surviving resizes, a
+selection surviving docking and being restored when the
+space rule collapses the panel under the walk; the `<`
+handle's cell, link style, click collapse and selection
+restore; empty-area collapse on a blank row and on the
+border, with restore, and a dragged-out release cancelling;
+hover's double underline on a plain and on the current
+entry, clearing off the panel, and never moving a selection)
+and `utils/heading_upper_test.go` (the flag cascade: base
+upper, per-level override winning, a single flagged level,
+the built-in styles). Two v1.9.0-era expectations moved to
+the new contract (the margin-mode box width is the margin
+minus the gap; the strip occlusion is 4), and the raw-paint
+smoke test's fixture gained a real margin so its text is not
+under the strip's new footprint.
+
+The release is glowex 1.9.2 (fixes and refinements to an
+existing capability are a PATCH bump). The source default of
+the `Version` variable in `main.go` is `1.9.2`. No git tag
+is created before acceptance.
+
 ## Commands
 
 ```
