@@ -34,12 +34,13 @@ at the backlog item it belongs to.
   definition only (mdh rule) or anywhere? How do definition lines
   render (`→ Label`, dimmed, hidden)? Duplicate labels? Is a
   missing destination styled as broken?
-- **B6 (anchor history):** mostly settled in discussion (Paulo,
-  Dec 8, 2026): an anchor stop does select the first link at/after
-  the destination heading; a jump always scrolls the anchor to the
-  top of the page; the history cap is a config value, not a
-  constant. One question remains open: do repeated follows of the
-  same anchor create repeated stops, or collapse?
+- **B6 (anchor history):** settled in discussion (Paulo, Dec 8,
+  2026): an anchor stop selects the first link at/after the
+  destination heading; a jump always scrolls the anchor to the top
+  of the page; the history cap is a config value, not a constant;
+  repeated follows of the same anchor create repeated stops
+  (browser behaviour), except a no-op jump to the anchor already
+  at the top, which creates none.
 - **B7 (form widgets), family-wide:** source syntax — native
   Markdown where it exists, HTML forms, a glowex convention, or a
   mix? State — presentational only, in-memory, persisted per
@@ -175,8 +176,8 @@ missing destination is styled as broken.
 
 ## B6 — History (previous/next) covers intra-page anchor jumps
 
-Status: in discussion — mostly settled (Paulo, Dec 8, 2026); one
-question remains (repeated follows, below).
+Status: settled in discussion (Paulo, Dec 8, 2026) — ready for
+design and implementation.
 
 Extend link navigation history so that anchor navigation is a
 first-class part of the previous/next (shift+← / shift+→) sequence,
@@ -215,8 +216,10 @@ previous/next steps through file and anchor stops in the order they
 happened, restoring position (and selection, where one is stored)
 at each; the configurable cap applies to the combined sequence.
 
-Still to refine: whether repeated follows of the same anchor
-create repeated stops or collapse into one.
+Settled as well: repeated follows of the same anchor create
+repeated stops — browser behaviour. The single exception is the
+no-op jump (the anchor is already at the top of the page), which
+creates no stop; a navigation that changes nothing is not a stop.
 
 ## B7 — Form widgets
 
