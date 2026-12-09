@@ -18,9 +18,7 @@ Every open question from the items below, collected for later
 discussion with Paulo. Nothing here is decided; each entry points
 at the backlog item it belongs to.
 
-- **B1 (table of contents):** overlay, side pane, or separate
-  screen? Heading numbers shown? Behaviour with duplicate heading
-  texts? Is a `glowex toc <file>` CLI form also wanted?
+
 - **B2 (collapsible sections):** which keys fold/unfold, and does a
   mouse click on a heading toggle it? Default state on open (all
   unfolded)? Is fold state remembered per document and carried in
@@ -48,11 +46,6 @@ at the backlog item it belongs to.
   or overlay it? Separator and level markers? Truncation when the
   path is long — drop the highest levels first? Configurable
   on/off? Hidden for files without headings?
-- **B13 (TOC sidebar):** width — fixed, proportional, resizable?
-  The toggle key (`t`)? Auto-collapse rule — expand only the
-  current section's branch? Does the document column narrow or
-  does the sidebar overlay? Clicking a heading jumps (anchor
-  machinery)? Duplicate heading texts?
 - **B15 (in-page search):** interaction with the link walk and
   the text selection — does starting a search clear a
   selection? Does following a link keep the highlights?
@@ -67,23 +60,9 @@ at the backlog item it belongs to.
   root, or per-user roots when authenticated? In a served
   session, are resume state, Save As and OS-opener links all
   disabled?
-
-### B1 — Table of contents
-
-Status: proposed.
-
-An in-pager table of contents for the open document, generated from
-its headings. Working description: an overlay (suggested key `t`)
-lists the headings in document order, indented by heading level;
-arrow keys move through the list, Enter closes the overlay and
-scrolls the document to that heading, Esc closes without moving.
-Built on the anchor machinery that already exists for `#anchor`
-links (GitHub-style heading slugs), so TOC entries and anchor
-targets cannot disagree.
-
-To refine: overlay vs. side pane vs. separate screen; whether
-heading numbers are shown; behaviour with duplicate heading texts;
-whether a `glowex toc <file>` CLI form is also wanted.
+- **B18 (rename):** which name — gloss, memex, xyzzy, or
+  another from the item's list? A rename is a breaking change
+  (binary, repo, config dir, state file) and lands as v2.0.0.
 
 ### B2 — Collapsible sections and subsections
 
@@ -252,41 +231,6 @@ the config key); behaviour for files without headings (code files:
 bar hidden?); the relation to B1's table of contents (the bar as
 the TOC's entry point — click or `t` on it?).
 
-### B13 — TOC sidebar: auto-collapsing hierarchical navigation
-
-Status: proposed (Paulo, Dec 8, 2026).
-
-A table-of-contents navigation sidebar on the left of the pager:
-the document's headings as an indented hierarchy. The tree is
-automatically collapsible — the branch containing the current
-section stays expanded while the other branches collapse — and
-the title of the section currently visible is highlighted, so the
-sidebar always shows both the document's structure and the
-reader's place in it. This settles the form question B1 left open
-(overlay vs side pane vs separate screen) in favour of the left
-sidebar, and shares its "where am I" machinery with B12's
-breadcrumb bar: the highlighted title is the deepest heading
-governing the top visible line, the same heading B12's bar ends
-at.
-
-Working description: the sidebar lists headings in document
-order, indented by level; ancestors of the current section are
-expanded, everything else is collapsed to its heading line;
-scrolling moves the highlight and re-folds the tree accordingly;
-selecting a heading in the sidebar jumps to it (the anchor-jump
-machinery, so jumps are history stops under B6).
-
-To refine: the sidebar's width (fixed columns, a proportion of
-the terminal, resizable?) and whether the document column narrows
-to make room or the sidebar overlays it; the toggle key (`t`, as
-B1 suggested?) and whether the sidebar can hold keyboard focus;
-the exact auto-collapse rule (expand the current section's
-children too, or only its ancestors?); mouse behaviour (click a
-title to jump, click a fold marker to expand/collapse manually —
-and do manual folds survive scrolling?); truncation of long
-titles; duplicate heading texts (shared with B1); behaviour in
-documents without headings.
-
 ### B15 — In-page search (`/`)
 
 Status: proposed (Paulo, Dec 9, 2026; questions settled the
@@ -419,7 +363,145 @@ resolve them, not trust the path text).
   semantic colours) as an alternative to glamour styles.
 - `mdhed`, a link-aware editor with link discovery and preview.
 
+### B18 — Rename glowex
+
+Status: proposed (Paulo, Dec 9, 2026: he does not like the
+name glowex and asked for alternatives with old-days
+hacker-culture vibes and real meaning; options surveyed by
+Ada the same day, the decision open).
+
+Candidates, grouped by where the meaning comes from.
+
+The hypertext ancestors — the tool's intellectual lineage:
+
+- **memex** — Vannevar Bush's 1945 machine: a personal
+  document store navigated by associative trails. glowex's
+  link walking plus its back/forward history stack is almost
+  literally trails; the deepest meaning available. Collision:
+  WorldBrain's Memex, a browser extension in the neighbouring
+  personal-knowledge space.
+- **xanadu** — Ted Nelson's hypertext project, the other
+  founding dream. Longer to type, and it carries a notorious
+  flop film with it.
+
+Jargon File / text-adventure lore:
+
+- **xyzzy** — the magic word in Colossal Cave Adventure that
+  teleports you between two places; following a link is
+  exactly that. Pronounced "zizzy"; the interactive-fiction
+  XYZZY Awards share the name.
+- **plugh** — the cave's other teleport word, spoken at the
+  Y2 rock. A deeper cut, and less pronounceable.
+- **grue** — what eats you when the light goes out in Zork; a
+  reader is the lamp against it. Charming, but it names the
+  tool after the monster.
+
+The book before print — reading culture older than hackers,
+same spirit:
+
+- **gloss** — two meanings, both the tool's: a shine (the
+  glow, kept) and a gloss, the commentary written around a
+  text — which is what the table-of-contents panel, the
+  section structure and the link layer are. Short, typeable;
+  no famous tool by that name known.
+- **folio** — a leaf of a codex; a pager turns leaves, and
+  this one would be named for them.
+- **verso** — the left-hand page, the one you turn to; paging
+  made literal.
+- **rubric** — the red-ink headings in medieval manuscripts;
+  a reader that lives by its headings, named for them. Its
+  modern sense (grading criteria) works against it.
+
+The CRT lineage — keeping faith with "glow":
+
+- **phosphor** — what actually glowed in the old terminals:
+  green P1, amber P3. The Phosphor icon library exists, in a
+  different space.
+- **afterglow** — the phosphor's lingering light after the
+  beam has passed; keeps "glow" outright.
+
+Ada's ranking, recorded with the survey: **gloss** first —
+the only candidate whose two meanings are precisely the
+tool's two halves (rendering light, textual structure);
+**memex** second, on meaning alone; **xyzzy** third, for the
+lore worn openly.
+
+Cost: a rename is a breaking change under the project's
+semver rule — binary name, GitHub repo, `~/.config/glow`, the
+session state file — so it lands as v2.0.0 and does not ride
+along with another release. Nothing changes until Paulo picks
+a name and orders it.
+
 ## Already implemented
+
+### B1 — Table of contents: the side panel (B13 merged into this item)
+
+Status: done (v1.9.0, Dec 9, 2026). B13 merged into B1 by
+Paulo, Dec 9, 2026; the panel's behaviour and all its
+refinement questions were settled the same day, Paulo
+accepting Ada's recommendations.
+
+A table-of-contents side panel on the left of the pager: the
+document's headings as a hierarchy, indented by level, every
+entry a clickable link. It is the panel that is collapsible,
+not the tree — entries are never folded; the hierarchy is shown
+by indentation alone (this corrects B13's original
+auto-collapsing-tree framing). The entry for the section
+currently visible is highlighted: the deepest heading governing
+the top visible line, the same heading B12's breadcrumb bar
+ends at, so the panel always shows both the document's
+structure and the reader's place in it.
+
+Settled (Paulo, Dec 9, 2026): the panel lives in the left
+margin when there is room. If the unused space on the left is
+sufficient — 50 columns by default, configurable — the panel
+stays open by default, occupying that space, and the text does
+not move. If there is not sufficient space, the panel is
+collapsed into a highlighted clickable single column on the
+left edge; expanding it then opens it over the text. The link
+walk runs to and from the panel normally with the cursor keys,
+the panel's entries included; if the walk leaves the panel
+while it is over the text, the panel collapses automatically.
+Selecting an entry jumps to its heading (the anchor-jump
+machinery, so jumps are history stops under B6). Under B9 the
+horizontal offset shifts only the text area; the panel, like
+the status bar, stays fixed.
+
+Further settled (Paulo, Dec 9, 2026): the panel's width is the
+margin itself; the config value `toc_min_margin` (default 50)
+is the default-open threshold — the panel is open by default
+when the left margin is at least that wide. `t` toggles the
+panel in any state; a manual toggle overrides the space rule
+for that document until it is closed, is not stored in history
+or the session, and a resize does not override it. The
+collapsed strip is a continuous highlighted column with a `›`
+marker per row; it sits inside the margin when a margin
+exists, otherwise it takes one column from the text; clicking
+it expands the panel; a document without headings gets no
+panel and no strip. In overlay mode the panel also collapses
+when an entry is followed, on Esc (dismiss-first, before
+history Previous), on a click on the text, and on `t`;
+scrolling does not collapse it. The walk model: while the
+panel is open its entries are walk stops at their screen
+positions — Down/Up move entry to entry when the selection is
+in the panel; Left from a text link enters the panel at the
+entry nearest that row; Right from an entry returns to the
+nearest text link on that row without following; Enter or a
+click follows. The collapsed strip is a click target only and
+does not join the walk. The panel has its own scroll offset,
+independent of the text's, and its height is the viewport's:
+it scrolls to keep the highlighted current entry visible as
+the text scrolls, to keep the walk selection visible while
+moving through entries, and by the mouse wheel when the
+pointer is over the panel — the wheel there never scrolls the
+text. A manual panel scroll holds until the current section
+changes or the walk enters the panel, at which point the panel
+re-anchors to the highlight or the selection. The panel's
+offset is not persisted; it derives from those rules. Entries follow by heading line, not
+by slug, so duplicate headings each land on their own
+instance. Long titles truncate plainly at the panel's edge;
+there are no heading numbers. There is no `glowex toc` CLI
+form.
 
 ### B3 — http/s links: load web pages in the pager, HTML converted to Markdown
 
@@ -498,6 +580,16 @@ remote documents (they are filesystem-rooted), while
 reference-definition links do; the file watcher never arms for
 a remote document; a remote document cannot be opened in the
 editor.
+
+Extension (Paulo, Dec 9, 2026; v1.9.0): an http(s) URL as the
+sole command-line argument opens the pager on that URL, loaded
+exactly as a clicked link is under this item, becoming the
+first history stop under its final URL. A URL argument is
+explicit, so session resume (B11) does not apply to it, as with
+a file argument. The settlement against URL input for the
+CLI print path stands for print: an invocation that would
+print (a pager requested, or either stream not a terminal)
+fetches nothing and fails with an error and a non-zero exit.
 
 ### B4 — Indented sections
 
@@ -661,7 +753,7 @@ step. The Left/Right fall-through is the selected link's own
 line only — the nearest link anywhere visible is Down/Up's
 business — and with no selection Left/Right pan rather than
 select. The offset shifts only the text area: the status bar
-stays fixed, and the B12 breadcrumb and B13 sidebar, if they
+stays fixed, and the B12 breadcrumb and B1 side panel, if they
 land, stay fixed for the same reason. Each indicator overwrites
 the line's edge cells (for code lines there is no margin beyond
 the edge to sit in). The shift is uniform — the offset applies

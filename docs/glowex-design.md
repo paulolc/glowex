@@ -921,6 +921,120 @@ the version was named by Paulo). The source default of the
 `Version` variable in `main.go` is `1.8.0`. No git tag is
 created before acceptance.
 
+## v1.9.0 — Table-of-contents side panel (backlog B1) and the URL argument
+
+The panel lists the document's headings in document order,
+indented by level — two cells per level — every entry a
+clickable link. The panel collapses; the tree never folds, and
+the hierarchy is indentation alone: no heading numbers, no
+drawn connector glyphs, and long titles truncate plainly at
+the panel's edge. B13 (a collapsible hierarchical table of
+contents) merged into B1 on Dec 9, 2026, and the semantics were
+settled in a grill round with Paulo the same day. The
+machinery lives in `ui/toc.go`; the heading data comes from
+the source analysis (`headingInfo` now carries each heading's
+level and whether it is document-level), and `buildLinkBuild`'s
+heading loop records an entry at the rendered line each
+heading's anchor resolved to, alongside the margin the content
+was rendered with. A document without headings — a code
+document included — has no panel and no strip.
+
+The entry for the currently visible section is highlighted in
+bold: the deepest heading whose rendered line is at or above
+the viewport's top line — the same heading B12's breadcrumb
+bar will end at — and the highlight tracks scrolling. The
+entry the link walk is on is reverse video, as a selected link
+is, and the status bar's note names it with its position, as
+it names a selected link's destination.
+
+The space rule: when the left margin is at least
+`toc_min_margin` columns (new config, default 50), the panel
+is open by default occupying the margin — its width is the
+margin — and the text does not move. Below that the panel
+collapses to a highlighted clickable single column at the left
+edge (a `›` marker per row; it sits inside the margin when a
+margin exists, otherwise it takes one column from the text),
+and expanding it opens it over the text (overlay mode), as
+wide as the margin it would need, capped by the terminal. `t`
+toggles the panel in any state; a manual toggle overrides the
+space rule for that document until it is closed, is not stored
+in history or the session state, and a resize does not
+override a manual choice.
+
+The panel is composited at View time, over the viewport's
+painted lines, after the pan transform (B9): it occupies the
+margin/strip columns independently of the horizontal offset
+and stays fixed while the text pans beneath it. In margin mode
+the text layout is identical whether the panel is open or
+closed. The walk's horizontal window starts past the panel's
+occlusion — a link fragment under the panel is not visible,
+and selecting an off-window link pans it to the panel's edge.
+
+The panel scrolls independently of the text, over the
+viewport's height: its offset follows the highlighted entry as
+the text scrolls and the walk selection as it moves, and the
+mouse wheel over the panel scrolls the panel alone — the
+wheel there never scrolls the text. A manual panel scroll
+holds until the current section changes or the walk enters the
+panel, then re-anchors. The offset is not persisted.
+
+While the panel is open, its entries are walk stops at their
+screen positions. Down and up move entry to entry when the
+selection is in the panel (clamped at the ends); left from a
+text link enters the panel at the entry nearest that row —
+replacing the horizontal pan the key would otherwise fall
+through to — and right from an entry returns to the nearest
+text link on that row without following it. Enter or a click
+follows an entry: an anchor jump (B6) by heading line, not
+slug, so duplicate headings land on their own instance.
+Selection is exclusive: a panel selection clears the text
+selection and vice versa, and scrolling the text ends a panel
+selection. The collapsed strip is a click target only and
+never joins the walk. In overlay mode the panel collapses when
+the walk leaves it, when an entry is followed, on Esc
+(dismiss-first, before Esc can mean history Previous), and on
+a click on the text — the dismissing press consumes the whole
+click, so nothing is selected or followed through it.
+Scrolling does not collapse it.
+
+The URL argument (Paulo, Dec 9, 2026) extends B3: `glowex
+<http(s) URL>` as the sole argument opens the pager on that
+URL, loaded exactly as a clicked external link is —
+cache-first, fetched, classified, converted — becoming the
+first history stop under its final URL. A URL argument is
+explicit, so session resume (B11) does not apply to it, as
+with a file argument. B3's Q6 settlement rejected URL input
+for the CLI print path and stands for print: an invocation
+that would print (a pager requested, or either stream not a
+terminal) fetches nothing and fails with an error on stderr
+and a non-zero exit. A failed startup load reports `Cannot
+load …` in an empty pager, from which Esc returns to the file
+listing.
+
+Tests: `ui/toc_test.go` (no headings — no panel or strip; wide
+margin open by default, narrow margins collapsed to the
+strip; the `toc_min_margin` default and threshold behaviour;
+the highlight as the deepest heading at the top line, tracking
+scrolling; the `t` toggle and the manual override surviving a
+resize re-render; text layout identical open or closed in
+margin mode; walk entry, movement, follow as an anchor stop
+Esc returns from, and exit without following; duplicate
+headings landing on their own lines; every overlay collapse
+trigger and scrolling not collapsing it; the strip click
+expanding; panel-independent scrolling, the selection kept
+visible, the wheel over the panel not scrolling the text, and
+re-anchoring on a section change; the pan leaving the panel
+fixed, with a link under the panel not counting as visible),
+`ui/url_argument_test.go` (a URL argument routes through
+`newModel` to the remote load and becomes the first history
+stop under the final URL after a redirect), and the root
+package's `url_argument_test.go` (`isHTTPURL`, and a non-TTY
+URL invocation erroring with zero fetches).
+
+The release is glowex 1.9.0 (a new capability is a MINOR bump).
+The source default of the `Version` variable in `main.go` is
+`1.9.0`. No git tag is created before acceptance.
+
 ## Commands
 
 ```
