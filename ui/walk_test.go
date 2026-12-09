@@ -69,7 +69,7 @@ func renderPager(t *testing.T, f pagerFixture, w, h int) pagerModel {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.onContentRendered(contentRenderedMsg{content: b.content, links: b.links, anchors: b.anchors})
+	m.onContentRendered(contentRenderedMsg{content: b.content, links: b.links, anchors: b.anchors, width: m.viewport.Width()})
 	return m
 }
 

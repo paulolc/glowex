@@ -35,6 +35,11 @@ type (
 		content string
 		links   []docLink
 		anchors map[string]int
+		// width is the viewport width the content was rendered for.
+		// A result whose width no longer matches the pager's viewport
+		// is stale — a newer render for the current width is already
+		// in flight — and is dropped rather than installed.
+		width int
 	}
 	reloadMsg struct{}
 )
@@ -184,6 +189,20 @@ func (m *pagerModel) unload() {
 // the history stack, preserves the selection when the link table is
 // unchanged, and applies any pending anchor jump or history restore.
 func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
+	// Renders run concurrently and can finish out of order. A result
+	// rendered for a different viewport width than the current one is
+	// stale: the initial render, issued before the first size message,
+	// is rendered at width 0, and a resize during a slow render has
+	// the same effect. The size message that set the current width
+	// already issued a fresh render, so dropping the stale result
+	// loses nothing — installing it was what left direct-loaded
+	// documents stuck with the width-0 rendering (unwrapped first
+	// segment, continuation segments one column wide).
+	if msg.width != m.viewport.Width() {
+		log.Debug("dropping stale render", "renderedWidth", msg.width, "viewportWidth", m.viewport.Width())
+		return
+	}
+
 	path := m.currentDocument.localPath
 	note := m.currentDocument.Note
 	navigated := m.histIdx >= 0 && path != m.renderedPath
@@ -907,7 +926,7 @@ func renderWithGlamour(m pagerModel, md string) tea.Cmd {
 			log.Error("error rendering with Glamour", "error", err)
 			return errMsg{err}
 		}
-		return contentRenderedMsg{content: b.content, links: b.links, anchors: b.anchors}
+		return contentRenderedMsg{content: b.content, links: b.links, anchors: b.anchors, width: m.viewport.Width()}
 	}
 }
 
