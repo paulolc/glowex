@@ -29,11 +29,7 @@ at the backlog item it belongs to.
   at their own level, content before the first heading at 0, width
   consumed by the indent. The open questions below are settled by the
   implementation and recorded in the design's assumptions register.
-- **B5 (out-of-place links):** syntax set — mdh catalog forms,
-  reference definitions, or both? Scope — occurrences before the
-  definition only (mdh rule) or anywhere? How do definition lines
-  render (`→ Label`, dimmed, hidden)? Duplicate labels? Is a
-  missing destination styled as broken?
+- **B5 (out-of-place links):** done in v1.6.0 — see the item.
 - **B6 (anchor history):** done in v1.4.0 — see the item.
 - **B7 (form widgets), family-wide:** source syntax — native
   Markdown where it exists, HTML forms, a glowex convention, or a
@@ -151,32 +147,53 @@ contents (B1) — was not taken.
 
 ## B5 — "Out-of-place" links
 
-Status: proposed — syntax and scope to be settled in refinement.
+Status: done (v1.6.0, Dec 8, 2026).
 
 Links whose definition sits apart from their use. A definition
-placed out of place — typically in a links section at the end of
-the document, but in principle anywhere — binds a label to a
-destination, and occurrences of that label elsewhere in the
-document become navigable links, with no link syntax at the point
-of use. This is the mdh link-catalog idea arriving in glowex; the
-mdh forms are the leading syntax candidate:
+binds a label to a destination, and occurrences of that label
+become navigable links, with no link syntax at the point of use.
 
-    - [-> Genesis](<bible-books/Books of the Bible/Genesis.md>)
-    - [-> Genesis]            (bare form, destination by convention)
+Settled in refinement (Paulo, Dec 8, 2026):
 
-Standard Markdown reference definitions (`[label]: dest`) are the
-other candidate. Working description: matched occurrences follow
-the same rules as implicit links (case-sensitive, word-bounded,
-longest match wins, every occurrence linked); explicit inline links
-at the point of use win over out-of-place definitions, and
-out-of-place definitions win over implicit filesystem links.
+- **Syntax: Standard Markdown reference definitions** —
+  `[label]: destination`. The mdh catalog forms are dropped.
+  The definition lines themselves are dropped from the rendered
+  document, as standard Markdown renderers drop them; the label
+  is the matchable text, matched the same way regular (implicit)
+  hyperlinks match their text.
+- **Scope: the section block where the definition sits.** A
+  definition binds occurrences within its own section (the
+  heading block containing it), not document-wide — a deliberate
+  departure from standard Markdown, where reference definitions
+  are global to the document.
+- **Block scope:** a definition block placed *immediately after*
+  a figure or a code block is scoped to that figure or block:
+  its labels bind occurrences inside the block's content. (This
+  is the mechanism that makes links inside code blocks and
+  figures definable at all.)
+- **Mermaid diagrams: no links** (Paulo, Dec 8, 2026,
+  superseding the clickable-diagram provision): occurrences
+  inside substituted diagram art never bind, and a definition
+  block after a mermaid block falls back to section scope.
 
-To refine: the syntax set (mdh catalog, reference definitions, or
-both); scope — mdh matches only occurrences *before* the definition
-line, while implicit links match anywhere in their section; how
-definition lines themselves render (as `→ Label`, dimmed, or
-hidden); duplicate labels (first wins? diagnostic?); whether a
-missing destination is styled as broken.
+Working description: matched occurrences follow the same rules
+as implicit links (word-bounded, longest match wins, every
+occurrence linked); explicit inline links at the point of use
+win over out-of-place definitions, and out-of-place definitions
+win over implicit filesystem links.
+
+Settled at implementation (v1.6.0): label matching is exact and
+case-sensitive, like implicit links (the standard
+case-insensitive label identity applies only to bracketed
+reference uses, which keep their standard document-global
+semantics — the section scope governs the bare-label matching);
+duplicate labels within one scope — the first definition wins;
+a missing destination is not styled as broken (following it
+gives the usual missing-target message); a figure's scope is
+its alt text, which the renderer renders as the image's own
+hyperlink, so definitions after a figure bind nothing as bare
+text in this version (linking inside alt text would need a
+glamour fork change).
 
 ## B6 — History (previous/next) covers intra-page anchor jumps
 

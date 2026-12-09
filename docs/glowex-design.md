@@ -668,6 +668,53 @@ variable in `main.go` is `1.5.0`, so a build from source reports
 `glowex version 1.5.0`; release tooling may still override the
 value via ldflags. No git tag is created before acceptance.
 
+## v1.6.0 — Reference-definition links (backlog B5)
+
+A standard Markdown reference definition, `[label]: destination`,
+makes the label itself linkable text: occurrences of the label
+become walkable, followable links with no link syntax at the
+point of use (`ui/refdefs.go`). The label is matched the way
+implicit links match — case-sensitive, word-bounded, longest
+match wins, every occurrence linked — and the links ride the
+same extra-links pipeline as implicit links, ahead of them, so
+precedence is explicit link > reference definition > implicit
+filesystem link. The definition lines are dropped from the
+rendering by the Markdown parser itself, as in standard
+Markdown. Bracketed reference uses (`[label]`, `[text][label]`)
+keep their standard, document-global semantics; the scope below
+governs the bare-label matching B5 adds.
+
+Scope is per section, not document-global. A definition binds
+occurrences in the section block where it sits — from its
+heading to just before the next heading of the same or a higher
+level, subsections included, occurrences before the definition
+included. A block of definitions (a run separated only by blank
+lines) placed immediately after a fenced code block — blank
+lines allowed between the block and the definitions — is scoped
+to that block instead: its labels bind only inside the code
+block, not elsewhere in the section. Defaults settled at
+implementation: duplicate labels in one scope — the first
+definition wins; a destination that does not resolve is not
+specially styled (following it gives the usual missing-target
+message).
+
+Two exclusions. Rendered mermaid diagrams carry no links
+(Paulo, Dec 8, 2026): occurrences inside substituted diagram art
+never bind, and a definition block after a mermaid block — or
+after a diagram whose rendering failed — falls back to section
+scope rather than binding the diagram. And a definition block
+after a figure (a standalone image paragraph) is scoped to the
+figure, whose only text is its alt text; the renderer renders
+that text as the image's own hyperlink and extra links are never
+matched inside it, so such definitions bind nothing as bare
+text — they do not leak into the section either.
+
+The release is glowex 1.6.0 (semantic versioning: a new
+capability is a MINOR bump). The source default of the `Version`
+variable in `main.go` is `1.6.0`, so a build from source reports
+`glowex version 1.6.0`; release tooling may still override the
+value via ldflags. No git tag is created before acceptance.
+
 ## Commands
 
 ```
