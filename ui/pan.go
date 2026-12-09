@@ -25,9 +25,9 @@ import (
 // panConfig is the resolved B9 configuration: the pan step and
 // the two overflow indicators.
 type panConfig struct {
-	step  int
-	indL  string
-	indR  string
+	step int
+	indL string
+	indR string
 }
 
 // panCfg resolves the B9 configuration. The step defaults to 8
