@@ -1105,6 +1105,10 @@ func glamourRender(m pagerModel, markdown string) (linkBuild, error) {
 		return linkBuild{content: markdown}, nil
 	}
 
+	// Mermaid blocks are rendered by the external renderer before
+	// glamour sees the document (design B14).
+	markdown = m.substituteMermaidDiagrams(markdown)
+
 	isCode := !utils.IsMarkdownFile(m.currentDocument.Note)
 	width := max(0, min(int(m.common.cfg.GlamourMaxWidth), m.viewport.Width())) //nolint:gosec
 	if isCode {

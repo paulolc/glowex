@@ -31,6 +31,16 @@ type Config struct {
 	// user.
 	StateFile string
 
+	// MermaidRenderer is the external mermaid-to-text command
+	// (design B14): a path or a name resolved on PATH. Empty
+	// disables diagram rendering.
+	MermaidRenderer string
+
+	// MermaidCacheDir caches rendered diagrams by content hash
+	// (design B14); empty selects the user's cache directory. Set
+	// by main.
+	MermaidCacheDir string
+
 	// For debugging the UI
 	GlamourEnabled bool `env:"GLOW_ENABLE_GLAMOUR" envDefault:"true"`
 }

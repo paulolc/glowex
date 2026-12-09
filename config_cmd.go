@@ -29,6 +29,8 @@ implicit_links: true
 history_size: 100
 # resume the previous session (full history) when starting without a file argument
 resume: true
+# external mermaid-to-text renderer for mermaid blocks (path or PATH name; empty disables)
+mermaid_renderer: figurehead
 `
 
 var configCmd = &cobra.Command{

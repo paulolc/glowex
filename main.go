@@ -46,6 +46,7 @@ var (
 	implicitLinks    bool
 	historySize      int
 	resume           bool
+	mermaidRenderer  string
 	showAllFiles     bool
 	showLineNumbers  bool
 	preserveNewLines bool
@@ -178,6 +179,7 @@ func validateOptions(cmd *cobra.Command) error {
 	implicitLinks = viper.GetBool("implicit_links")
 	historySize = viper.GetInt("history_size")
 	resume = viper.GetBool("resume")
+	mermaidRenderer = viper.GetString("mermaid_renderer")
 	mouse = viper.GetBool("mouse")
 	pager = viper.GetBool("pager")
 	tui = viper.GetBool("tui")
@@ -403,6 +405,10 @@ func runTUI(path string, content string) error {
 			cfg.StateFile = filepath.Join(dirs[0], "glowex-state.json")
 		}
 	}
+	if cacheBase, err := os.UserCacheDir(); err == nil {
+		cfg.MermaidCacheDir = filepath.Join(cacheBase, "glow", "glowex-mermaid")
+	}
+	cfg.MermaidRenderer = mermaidRenderer
 	cfg.EnableMouse = mouse
 	cfg.PreserveNewLines = preserveNewLines
 
@@ -478,6 +484,7 @@ func init() {
 	viper.SetDefault("implicit_links", true)
 	viper.SetDefault("history_size", 100)
 	viper.SetDefault("resume", true)
+	viper.SetDefault("mermaid_renderer", "figurehead")
 
 	rootCmd.AddCommand(configCmd, manCmd)
 }
