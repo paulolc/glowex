@@ -387,14 +387,19 @@ resuming and opening the file browser (the current behaviour).
 A file argument on the command line is unaffected: it opens the
 named file, as today.
 
-To refine: how much state persists — the current document and
-scroll position only, or the whole history stack (which would let
-previous/next work across a restart, and ties into B6's stop
-model); whether the selection is restored; where the state is
-stored (a state file under the user's config/data directory);
-behaviour when the recorded document no longer exists or has
-changed on disk; whether quitting from the file browser also
-records state.
+Settled (Paulo, Dec 8, 2026): the full history stack persists —
+every stop (path, scroll offset, selection, anchor mark) plus the
+reader's position within it — so previous/next and Esc keep
+working across a restart, on B6's stop model.
+
+To refine: whether the current selection is restored as part of
+the current stop (it is a stop field, so presumably yes); where
+the state is stored (a state file under the user's config/data
+directory); behaviour when a recorded document no longer exists
+or has changed on disk (skip the stop? fall back to the browser?);
+whether quitting from the file browser also records state; when
+the state is written (on every navigation, or only on exit —
+a crash argues for on navigation).
 
 ## B12 — Breadcrumb bar: the header path of the visible text
 
