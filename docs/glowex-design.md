@@ -538,6 +538,30 @@ is a MINOR bump). The source default of the `Version` variable in
 `glowex version 1.3.0`; release tooling may still override the value
 via ldflags. No git tag is created before acceptance.
 
+## v1.3.1 — copy on release, selection confined to the text
+
+Two refinements to the v1.3.0 selection, from first use. First, a
+completed drag copies on the release itself, the way a terminal's
+copy-on-select does; `y` remains as a re-copy of the current
+selection. A plain click still copies nothing.
+
+Second, the selection is confined to each rendered line's text.
+The highlight never paints the margins, and the copy drops the
+margin the selected lines share — the centring and document
+margins — while keeping the lines' indentation relative to one
+another: each copied line starts at its first text cell, less the
+smallest first-text offset among the lines the selection covers
+from their left edge, so a quote or nested-list line keeps its
+extra indent over body text. A selection starting inside a line's
+text keeps that start. All-space lines contribute an empty line
+to the copy and no highlight.
+
+The release is glowex 1.3.1 (semantic versioning: a behaviour
+refinement is a PATCH bump). The source default of the `Version`
+variable in `main.go` is `1.3.1`, so a build from source reports
+`glowex version 1.3.1`; release tooling may still override the
+value via ldflags. No git tag is created before acceptance.
+
 ## Commands
 
 ```

@@ -4,14 +4,20 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/atotto/clipboard"
 	runewidth "github.com/mattn/go-runewidth"
+	"github.com/muesli/termenv"
 )
 
-// Text selection (v1.3.0): a mouse drag over the rendered document
-// selects a range of the rendered text, painted in reverse video;
-// y copies it. The selection is anchored in content coordinates —
+// Text selection (v1.3.0; refined in v1.3.1): a mouse drag over the
+// rendered document selects a range of the rendered text, painted in
+// reverse video, and the release that completes the drag copies it
+// (y re-copies). The selection is anchored in content coordinates —
 // a rendered line and a cell column within it, margins included —
-// the same space link fragments use.
+// the same space link fragments use. Painting and copying are
+// confined to each line's text: the margins are never highlighted
+// or copied, and the copy drops the margin the selected lines share
+// while keeping their indentation relative to one another.
 
 // textPoint is a position in the rendered content: a line index and
 // a cell column within that line.
@@ -108,11 +114,12 @@ func (m *pagerModel) dragTo(x, y int) {
 }
 
 // releaseAt completes a press at screen cell (x, y). A drag leaves
-// its selection in place; a press released on its own cell is a
-// click and follows the link there, as a click did before v1.3.0 —
-// only the timing moved, from press to release. A release on a
-// different cell with no motion events in between completes as a
-// selection spanning the two cells.
+// its selection in place and copies it, as a terminal's
+// copy-on-select does (v1.3.1); a press released on its own cell is
+// a click and follows the link there, as a click did before
+// v1.3.0 — only the timing moved, from press to release. A release
+// on a different cell with no motion events in between completes
+// as a selection spanning the two cells, and likewise copies.
 func (m *pagerModel) releaseAt(x, y int) (tea.Cmd, bool) {
 	if !m.tsel.pressSet {
 		return nil, false
@@ -124,7 +131,7 @@ func (m *pagerModel) releaseAt(x, y int) (tea.Cmd, bool) {
 	case wasDragging:
 		m.tsel.end = m.screenToContent(x, y)
 		m.refreshContent()
-		return nil, true
+		return m.copySelection(), true
 	case x == m.tsel.pressX && y == m.tsel.pressY:
 		return m.handleLinkClick(x, y)
 	default:
@@ -134,8 +141,20 @@ func (m *pagerModel) releaseAt(x, y int) (tea.Cmd, bool) {
 		}
 		m.tsel.end = m.screenToContent(x, y)
 		m.refreshContent()
-		return nil, true
+		return m.copySelection(), true
 	}
+}
+
+// copySelection copies the current text selection by the same two
+// routes as c — OSC 52 and the native system clipboard — and
+// returns the command that shows the confirmation status message.
+func (m *pagerModel) copySelection() tea.Cmd {
+	text := m.selectedText(buildPlainMap(m.cleanContent))
+	// Copy using OSC 52
+	termenv.Copy(text)
+	// Copy using native system clipboard
+	_ = clipboard.WriteAll(text)
+	return m.showStatusMessage(pagerStatusMessage{"Copied selection", false})
 }
 
 // clearTextSelection drops the selection and repaints.
@@ -149,9 +168,32 @@ func (m *pagerModel) clearTextSelection() {
 	m.refreshContent()
 }
 
+// textExtent returns the cell columns of a plain rendered line's
+// text: the first and last (both inclusive) cells holding a
+// non-space character. ok is false when the line is entirely
+// spaces — such a line has no text to select.
+func textExtent(pl string) (first, last int, ok bool) {
+	first, last = -1, -1
+	col := 0
+	for _, r := range pl {
+		w := runewidth.RuneWidth(r)
+		if r != ' ' {
+			if first < 0 {
+				first = col
+			}
+			last = col + w - 1
+		}
+		col += w
+	}
+	return first, last, first >= 0
+}
+
 // selectionFragStyles returns reverse-video fragments covering the
 // selected range of the raw content, for the combined styling pass
-// in refreshContent. pm maps the content's plain text.
+// in refreshContent. pm maps the content's plain text. Each line's
+// fragment is confined to the line's text (v1.3.1): the range is
+// intersected with the text extent, so the margins are never
+// painted, and an all-space line gets no fragment.
 func (m *pagerModel) selectionFragStyles(pm plainMap) []fragStyle {
 	if !m.tsel.active {
 		return nil
@@ -168,11 +210,15 @@ func (m *pagerModel) selectionFragStyles(pm plainMap) []fragStyle {
 	var styled []fragStyle
 	for line := start.line; line <= end.line && line < len(plainLines); line++ {
 		pl := plainLines[line]
-		c0, c1 := 0, runewidth.StringWidth(pl)
-		if line == start.line {
+		first, last, ok := textExtent(pl)
+		if !ok {
+			continue
+		}
+		c0, c1 := first, last+1
+		if line == start.line && start.col > c0 {
 			c0 = start.col
 		}
-		if line == end.line {
+		if line == end.line && end.col+1 < c1 {
 			c1 = end.col + 1 // the cell under the pointer is included
 		}
 		if c0 >= c1 {
@@ -198,21 +244,64 @@ func (m *pagerModel) selectionFragStyles(pm plainMap) []fragStyle {
 }
 
 // selectedText returns the selected plain text: one line per
-// rendered line, trailing padding trimmed.
+// rendered line, confined to each line's text (v1.3.1). The copy
+// drops the margin the selected lines share — the centring and
+// document margins — while keeping their indentation relative to
+// one another: each line starts at its first text cell, less the
+// allowance K, the smallest first-text offset among the lines the
+// selection covers from their left edge. A selection that starts
+// inside a line's text keeps that start. All-space lines
+// contribute an empty line.
 func (m *pagerModel) selectedText(pm plainMap) string {
 	if !m.tsel.active {
 		return ""
 	}
 	start, end := m.tsel.ordered()
 	plainLines := strings.Split(pm.plain, "\n")
+	// selStart is the selection's start column projected onto a
+	// line: the anchor column on the first line, the left edge on
+	// every later line.
+	selStart := func(line int) int {
+		if line == start.line {
+			return start.col
+		}
+		return 0
+	}
+	// K, the relative-indent allowance: the minimum, over selected
+	// non-blank lines whose selection start is left of their first
+	// text cell, of (firstText - selStart). Zero when no line
+	// qualifies — e.g. a single-line selection starting mid-text.
+	k := 0
+	for line := start.line; line <= end.line && line < len(plainLines); line++ {
+		first, _, ok := textExtent(plainLines[line])
+		if !ok {
+			continue
+		}
+		if ss := selStart(line); ss < first && (k == 0 || first-ss < k) {
+			// Qualifying differences are >= 1, so k == 0
+			// still means no line has qualified.
+			k = first - ss
+		}
+	}
 	var out []string
 	for line := start.line; line <= end.line && line < len(plainLines); line++ {
 		pl := plainLines[line]
-		c0, c1 := 0, runewidth.StringWidth(pl)
-		if line == start.line {
-			c0 = start.col
+		first, last, ok := textExtent(pl)
+		if !ok {
+			out = append(out, "")
+			continue
 		}
-		if line == end.line {
+		c0 := selStart(line)
+		if c0 < first {
+			// Start at the text, less the shared-margin
+			// allowance, so deeper-indented lines keep
+			// their extra indent relative to the rest.
+			if a := min(k, first); a > c0 {
+				c0 = a
+			}
+		}
+		c1 := last + 1
+		if line == end.line && end.col+1 < c1 {
 			c1 = end.col + 1
 		}
 		out = append(out, strings.TrimRight(cellSlice(pl, c0, c1), " "))

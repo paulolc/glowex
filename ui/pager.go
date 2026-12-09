@@ -628,13 +628,10 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 			cmds = append(cmds, m.showStatusMessage(pagerStatusMessage{"Copied contents", false}))
 
 		case "y":
-			// Copy the text selection, if any, by the same two
-			// routes as c.
+			// Re-copy the text selection, if any (a completed
+			// drag already copied it on the release, v1.3.1).
 			if m.tsel.active {
-				text := m.selectedText(buildPlainMap(m.cleanContent))
-				termenv.Copy(text)
-				_ = clipboard.WriteAll(text)
-				cmds = append(cmds, m.showStatusMessage(pagerStatusMessage{"Copied selection", false}))
+				cmds = append(cmds, m.copySelection())
 			}
 
 		case "r":
