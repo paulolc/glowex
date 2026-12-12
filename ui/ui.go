@@ -333,7 +333,7 @@ func (m model) Init() tea.Cmd {
 				// frontmatter comes off for the render only.
 				body = string(utils.RemoveFrontmatter([]byte(body)))
 			}
-			cmds = append(cmds, m.pager.renderCmd(body, nil, ""))
+			cmds = append(cmds, m.pager.renderCmd(body, nil, "", true))
 		}
 	}
 
@@ -430,9 +430,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Opening a different document (from the listing):
 			// Esc during its render lands back on the previous
 			// one (v1.10.0).
-			cmds = append(cmds, m.pager.renderCmd(body, &prev, prevBase))
+			cmds = append(cmds, m.pager.renderCmd(body, &prev, prevBase, true))
 		} else {
-			cmds = append(cmds, m.pager.renderCmd(body, nil, ""))
+			cmds = append(cmds, m.pager.renderCmd(body, nil, "", true))
 		}
 
 	case contentRenderedMsg:

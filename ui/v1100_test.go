@@ -251,9 +251,21 @@ func TestSpinnerDelayFramesAndSupersede(t *testing.T) {
 		t.Error("a tick for another load returned a next tick")
 	}
 
-	// A second load supersedes the first: cancelled, result
-	// dropped, spinner now the second load's.
-	l2, _ := tr.begin(loadRender, "Rendering", nil)
+	// A render load does not supersede the web load: separate
+	// slots, so a resize render cannot cancel a fetch, and the
+	// spinner keeps the web load's label.
+	lr, _ := tr.begin(loadRender, "Rendering", nil)
+	if cancelled || tr.isCancelled(l.id) {
+		t.Error("a render load cancelled the web load")
+	}
+	if tr.current() != l {
+		t.Error("spinner does not prefer the web load")
+	}
+	tr.end(lr.id)
+
+	// A second load of the same kind supersedes the first:
+	// cancelled, result dropped, spinner now the second load's.
+	l2, _ := tr.begin(loadWeb, "Loading http://example.com/other", nil)
 	if !cancelled {
 		t.Error("superseding did not cancel the first load")
 	}
@@ -262,11 +274,11 @@ func TestSpinnerDelayFramesAndSupersede(t *testing.T) {
 	}
 	// Ending the superseded load does not clear its successor.
 	tr.end(l.id)
-	if tr.cur != l2 {
+	if tr.current() != l2 {
 		t.Error("ending a superseded load cleared the current one")
 	}
 	tr.end(l2.id)
-	if tr.cur != nil {
+	if tr.current() != nil {
 		t.Error("ending the current load did not clear it")
 	}
 	if _, ok := tr.spinnerText(time.Now().Add(time.Hour)); ok {
@@ -321,7 +333,7 @@ func TestEscCancelsWebFollow(t *testing.T) {
 
 	ch := driveLoadCmd(t, m.openRemoteCmd(srv.URL+"/slow.md", false))
 	// The spinner shows once the delay passes.
-	m.loads().cur.started = time.Now().Add(-time.Second)
+	m.loads().current().started = time.Now().Add(-time.Second)
 	if view := plainOf(m.View()); !strings.Contains(view, "Loading "+srv.URL+"/slow.md") {
 		t.Errorf("status bar during load lacks the spinner label:\n%s", view)
 	}
@@ -330,7 +342,7 @@ func TestEscCancelsWebFollow(t *testing.T) {
 	if cmd != nil {
 		t.Errorf("Esc cancel returned a command %T, want landing in place", cmd())
 	}
-	if m.loads().cur != nil {
+	if m.loads().current() != nil {
 		t.Error("loading state not cleared by Esc")
 	}
 	if m.renderedPath != local || len(m.hist) != histLen {
@@ -379,6 +391,56 @@ func TestEscCancelsStartupURLLoad(t *testing.T) {
 		t.Errorf("pendingRemoteResume = %q, want cleared", m.pendingRemoteResume)
 	}
 	<-ch // the cancelled fetch ends
+}
+
+// The first WindowSizeMsg arrives while a startup URL load is
+// in flight. Its resize render must neither cancel the fetch
+// nor render the placeholder into a history stop: the load
+// lands normally afterwards. (Found by PTY verification: the
+// single-slot tracker let the resize render supersede the web
+// load, leaving an empty pager.)
+func TestResizeDuringStartupLoadKeepsLoad(t *testing.T) {
+	srv, release := blockingServer(t)
+
+	cfg := webCfg()
+	cfg.Path = srv.URL + "/slow.md"
+	tm := newModel(cfg, "")
+	mm, ok := tm.(model)
+	if !ok {
+		t.Fatalf("newModel returned %T", tm)
+	}
+	m := mm.pager
+	m.setSize(80, 24)
+	ch := driveLoadCmd(t, m.openRemoteCmd(srv.URL+"/slow.md", false))
+
+	m, cmd := m.update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	if cmd != nil {
+		t.Errorf("resize during the startup load returned a command, want none (no placeholder render)")
+	}
+	if m.loads().web == nil {
+		t.Fatal("resize cancelled the startup web load")
+	}
+	if m.renderedPath != "" || len(m.hist) != 0 {
+		t.Errorf("placeholder rendered: renderedPath %q, history %d stops", m.renderedPath, len(m.hist))
+	}
+
+	close(release)
+	msg := <-ch
+	open, isOpen := msg.(openDocMsg)
+	if !isOpen {
+		t.Fatalf("startup load produced %T, want openDocMsg", msg)
+	}
+	m, cmd = m.update(open)
+	if cmd == nil {
+		t.Fatal("landed startup load returned no render command")
+	}
+	m, _ = m.update(runCmd(t, cmd))
+	if m.renderedPath != srv.URL+"/slow.md" {
+		t.Errorf("renderedPath = %q, want the startup URL", m.renderedPath)
+	}
+	if len(m.hist) != 1 {
+		t.Errorf("history = %d stops, want 1", len(m.hist))
+	}
 }
 
 func TestEscCancelsHistoryRestoreKeepsStop(t *testing.T) {

@@ -1336,11 +1336,21 @@ timeout by the child's lifetime.
 model) covers web fetch and conversion, reload, the startup
 URL load, a session-restore fetch, and a document render in
 flight — Mermaid substitution included, since it runs inside
-the render. Loads are identified by generation; a new load
-supersedes and cancels the one in flight, and a cancelled or
-superseded load's result is dropped when it arrives, so
-following a second link while the first still loads cannot
-land the reader on the first. While a load runs past ~200 ms
+the render. Web and render loads hold separate slots in the
+tracker: a resize render re-renders the document showing and
+must not cancel the fetch it happens during — the first
+WindowSizeMsg arrives while a startup URL load is in flight,
+and PTY verification caught the single-slot tracker letting
+it supersede the load into an empty pager. A render that
+replaces the document (a local open, a reload) does cancel a
+fetch in flight. Loads are identified by generation; a new
+load supersedes and cancels the one of its kind in flight,
+and a cancelled or superseded load's result is dropped when
+it arrives, so following a second link while the first still
+loads cannot land the reader on the first. The spinner
+prefers the web load's label while both run, and a resize
+during a startup or session-restore load renders no
+placeholder stop for a document that has not landed. While a load runs past ~200 ms
 the status bar's left end shows an ASCII spinner
 (`| / - \`, ~100 ms frames — braille risks tofu in fonts
 without coverage) and a label naming what is loading, the

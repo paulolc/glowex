@@ -131,8 +131,12 @@ type pagerModel struct {
 	renderedNote string
 
 	// Applied after the next render completes.
-	pendingAnchor  string
-	pendingRestore *histEntry
+	pendingAnchor string
+	// pendingAnchorPath is the document pendingAnchor belongs
+	// to, so a resize render of the previous document landing
+	// during the load does not consume the anchor.
+	pendingAnchorPath string
+	pendingRestore    *histEntry
 
 	// A saved session to adopt on the first render after a resume
 	// start (design B11).
@@ -288,13 +292,12 @@ func (m *pagerModel) unload() {
 	m.remoteBase = ""
 	m.pendingRemoteResume = ""
 	m.pendingAnchor = ""
+	m.pendingAnchorPath = ""
 	m.pendingRestore = nil
 	// Leaving the pager cancels any load still in flight, so
 	// its result cannot resurrect the document over the
 	// listing (v1.10.0); source view does not survive either.
-	if t := m.loads(); t.cur != nil {
-		t.markCancelled(t.cur)
-	}
+	m.loads().cancelAll()
 	m.sourceView = false
 	m.sourceContent = ""
 	m.savedView = nil
@@ -417,7 +420,10 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 	m.clampHoff()
 	m.refreshContent()
 
-	hadRestore := m.pendingRestore != nil
+	// A resize render of the previous document can land while
+	// a restore or anchor load is still in flight; the pending
+	// state belongs to the target document and survives it.
+	hadRestore := m.pendingRestore != nil && m.pendingRestore.path == path
 	if hadRestore {
 		pr := m.pendingRestore
 		m.pendingRestore = nil
@@ -443,9 +449,10 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 		m.refreshContent()
 		m.viewport.SetYOffset(pr.yoff)
 	}
-	if m.pendingAnchor != "" {
+	if m.pendingAnchor != "" && (navigated || hadRestore || path == m.pendingAnchorPath) {
 		slug := m.pendingAnchor
 		m.pendingAnchor = ""
+		m.pendingAnchorPath = ""
 		if line, ok := m.anchors[slug]; ok {
 			switch {
 			case navigated:
@@ -835,6 +842,7 @@ func (m *pagerModel) followSelected() (tea.Cmd, bool) {
 		}
 		if frag != "" {
 			m.pendingAnchor = frag
+			m.pendingAnchorPath = target
 		}
 		return m.openFileCmd(target, stripAbsolutePath(target, m.common.cwd)), true
 	}
@@ -883,6 +891,7 @@ func (m *pagerModel) followWebLink(dest string) (tea.Cmd, bool) {
 	pathPart, frag := splitFragment(dest)
 	if frag != "" {
 		m.pendingAnchor = frag
+		m.pendingAnchorPath = pathPart
 	}
 	return m.openRemoteCmd(pathPart, false), true
 }
@@ -938,6 +947,7 @@ func (m *pagerModel) followFromRemote(link docLink) (tea.Cmd, bool) {
 	}
 	if frag != "" {
 		m.pendingAnchor = frag
+		m.pendingAnchorPath = resolved.String()
 	}
 	return m.openRemoteCmd(resolved.String(), false), true
 }
@@ -949,6 +959,11 @@ func (m *pagerModel) followFromRemote(link docLink) (tea.Cmd, bool) {
 // load drops the stop from the saved session and tries the next
 // candidate; with none left, the pager returns to the listing.
 func (m *pagerModel) handleWebLoadFailure(msg webLoadFailedMsg) tea.Cmd {
+	// The startup or session-restore load, if this was it, has
+	// resolved; a later follow's Esc-cancel must not read it
+	// as still pending. The resume branch below re-arms it
+	// when it loads the next stop.
+	m.pendingRemoteResume = ""
 	if m.pendingSession != nil && m.renderedPath == "" {
 		if cmd, ok := m.dropFailedResumeStop(msg.url); ok {
 			return cmd
@@ -1008,6 +1023,7 @@ func (m *pagerModel) dropFailedResumeStop(failedURL string) (tea.Cmd, bool) {
 	}
 	cur := sess.Stops[sess.Index]
 	if isRemoteURL(cur.Path) {
+		m.pendingRemoteResume = cur.Path
 		return m.openRemoteCmd(cur.Path, false), true
 	}
 	return m.openFileCmd(cur.Path, cur.Note), true
@@ -1390,7 +1406,7 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 			m.remoteBase = ""
 		}
 		body := string(utils.RemoveFrontmatter([]byte(msg.md.Body)))
-		return m, m.renderCmd(body, &prev, prevBase)
+		return m, m.renderCmd(body, &prev, prevBase, true)
 
 	// A remote load failed (design B3): no navigation; the
 	// failure is reported, and a dead history or session stop is
@@ -1517,7 +1533,14 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 		// reader toggled it with `t`; the re-render below brings
 		// the fresh margin the rule reads.
 		m.tocResizeFollowsRule()
-		return m, m.renderCmd(m.currentDocument.Body, nil, "")
+		if m.pendingRemoteResume != "" && m.renderedPath == "" {
+			// A startup or session-restore load is in flight
+			// and no document has rendered yet: rendering the
+			// placeholder would create a history stop for a
+			// document that has not landed.
+			return m, nil
+		}
+		return m, m.renderCmd(m.currentDocument.Body, nil, "", false)
 
 	case statusMessageTimeoutMsg:
 		m.state = pagerStateBrowse
@@ -1788,7 +1811,14 @@ func (m pagerModel) helpView() (s string) {
 // (nil for a same-document render: resize, reload, first
 // paint). The render's copy of the model carries the load's
 // context, so cancelling kills its renderer subprocesses.
-func (m *pagerModel) renderCmd(md string, prevDoc *markdown, prevRemoteBase string) tea.Cmd {
+func (m *pagerModel) renderCmd(md string, prevDoc *markdown, prevRemoteBase string, supersedeWeb bool) tea.Cmd {
+	if supersedeWeb {
+		// This render replaces the document; a fetch still in
+		// flight for another one is moot. A resize render
+		// passes false: it re-renders the document showing and
+		// must not cancel the load it happens during.
+		m.loads().cancelWeb()
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	l, tick := m.beginLoad(loadRender, "Rendering", cancel)
 	l.prevDoc = prevDoc

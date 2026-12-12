@@ -65,11 +65,33 @@ func (l *loadState) cancellable() bool {
 // loadTracker is the pager's loading state. It is a pointer
 // shared by every copy of the pager model, so a load begun from
 // the top-level model's Init is the same state the pager's
-// update loop ticks and cancels.
+// update loop ticks and cancels. Web and render loads hold
+// separate slots: a resize render must not cancel the fetch it
+// happens during (the first WindowSizeMsg arrives while a
+// startup URL load is in flight), and the spinner prefers the
+// web load's label while both run.
 type loadTracker struct {
 	seq       int
-	cur       *loadState
+	web       *loadState
+	render    *loadState
 	cancelled map[int]bool
+}
+
+// slot returns the tracker's slot for a load kind.
+func (t *loadTracker) slot(kind loadKind) **loadState {
+	if kind == loadWeb {
+		return &t.web
+	}
+	return &t.render
+}
+
+// current is the load the spinner and Esc address: the web
+// load when one runs, else the render.
+func (t *loadTracker) current() *loadState {
+	if t.web != nil {
+		return t.web
+	}
+	return t.render
 }
 
 // spinnerTickMsg advances the spinner one frame; the id ties it
@@ -77,14 +99,16 @@ type loadTracker struct {
 // superseded load are ignored.
 type spinnerTickMsg struct{ id int }
 
-// begin starts tracking a load, superseding any load already in
-// flight: the superseded load is cancelled and its eventual
-// result ignored, so following a second link while the first
-// still loads cannot land the reader on the first. It returns
-// the new state and the spinner tick command.
+// begin starts tracking a load, superseding any load of the
+// same kind already in flight: the superseded load is
+// cancelled and its eventual result ignored, so following a
+// second link while the first still loads cannot land the
+// reader on the first. It returns the new state and the
+// spinner tick command.
 func (t *loadTracker) begin(kind loadKind, label string, cancel context.CancelFunc) (*loadState, tea.Cmd) {
-	if t.cur != nil {
-		t.markCancelled(t.cur)
+	slot := t.slot(kind)
+	if *slot != nil {
+		t.markCancelled(*slot)
 	}
 	t.seq++
 	l := &loadState{
@@ -94,19 +118,42 @@ func (t *loadTracker) begin(kind loadKind, label string, cancel context.CancelFu
 		started: time.Now(),
 		cancel:  cancel,
 	}
-	t.cur = l
+	*slot = l
 	id := l.id
 	return l, tea.Tick(spinnerTickInterval, func(time.Time) tea.Msg {
 		return spinnerTickMsg{id: id}
 	})
 }
 
+// cancelWeb cancels the web load in flight, if any — a render
+// that replaces the document (a local open, a reload) makes
+// the fetch it interrupts moot. A resize render does not call
+// this: it re-renders the document already showing.
+func (t *loadTracker) cancelWeb() {
+	if t.web != nil {
+		t.markCancelled(t.web)
+	}
+}
+
+// cancelAll cancels every load in flight (leaving the pager).
+func (t *loadTracker) cancelAll() {
+	if t.web != nil {
+		t.markCancelled(t.web)
+	}
+	if t.render != nil {
+		t.markCancelled(t.render)
+	}
+}
+
 // end clears the tracked load when a terminal message for it
 // arrives. A superseded or cancelled load ending does not clear
 // its successor.
 func (t *loadTracker) end(id int) {
-	if t.cur != nil && t.cur.id == id {
-		t.cur = nil
+	if t.web != nil && t.web.id == id {
+		t.web = nil
+	}
+	if t.render != nil && t.render.id == id {
+		t.render = nil
 	}
 }
 
@@ -120,8 +167,8 @@ func (t *loadTracker) markCancelled(l *loadState) {
 	if l.cancel != nil {
 		l.cancel()
 	}
-	if t.cur == l {
-		t.cur = nil
+	if slot := t.slot(l.kind); *slot == l {
+		*slot = nil
 	}
 }
 
@@ -134,10 +181,14 @@ func (t *loadTracker) isCancelled(id int) bool {
 // tick advances the spinner for the load the tick belongs to,
 // returning the next tick, or nil when the load is over.
 func (t *loadTracker) tick(id int) tea.Cmd {
-	if t.cur == nil || t.cur.id != id {
+	l := t.web
+	if l == nil || l.id != id {
+		l = t.render
+	}
+	if l == nil || l.id != id {
 		return nil
 	}
-	t.cur.frame++
+	l.frame++
 	return tea.Tick(spinnerTickInterval, func(time.Time) tea.Msg {
 		return spinnerTickMsg{id: id}
 	})
@@ -146,10 +197,11 @@ func (t *loadTracker) tick(id int) tea.Cmd {
 // spinnerText is the status bar's loading text — frame, label —
 // once the load has run past the appearance delay.
 func (t *loadTracker) spinnerText(now time.Time) (string, bool) {
-	if t.cur == nil || now.Sub(t.cur.started) < spinnerDelay {
+	l := t.current()
+	if l == nil || now.Sub(l.started) < spinnerDelay {
 		return "", false
 	}
-	return spinnerFrames[t.cur.frame%len(spinnerFrames)] + " " + t.cur.label, true
+	return spinnerFrames[l.frame%len(spinnerFrames)] + " " + l.label, true
 }
 
 // loads returns the pager's load tracker, creating it on first
@@ -178,12 +230,13 @@ func (m *pagerModel) beginLoad(kind loadKind, label string, cancel context.Cance
 // in flight, and Esc keeps its ordinary meaning.
 func (m *pagerModel) cancelCurrentLoad() (tea.Cmd, bool) {
 	t := m.loads()
-	l := t.cur
+	l := t.current()
 	if l == nil || !l.cancellable() {
 		return nil, false
 	}
 	t.markCancelled(l)
 	m.pendingAnchor = ""
+	m.pendingAnchorPath = ""
 	switch {
 	case l.kind == loadRender:
 		// Land back on the document the render was replacing.
@@ -193,14 +246,14 @@ func (m *pagerModel) cancelCurrentLoad() (tea.Cmd, bool) {
 			m.histIdx = m.restoreFromIdx
 			m.pendingRestore = nil
 		}
-	case m.pendingSession != nil && m.renderedPath == "":
+	case m.pendingSession != nil && m.pendingRemoteResume != "":
 		// A session-restore load: no previous document. The
 		// saved session on disk is untouched (the stack was
 		// never adopted), so the next start retries it.
 		m.pendingSession = nil
 		m.pendingRemoteResume = ""
 		return func() tea.Msg { return exitPagerMsg{} }, true
-	case m.renderedPath == "" && m.pendingRemoteResume != "":
+	case m.pendingRemoteResume != "":
 		// The startup URL load.
 		m.pendingRemoteResume = ""
 		return func() tea.Msg { return exitPagerMsg{} }, true
