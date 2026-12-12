@@ -23,8 +23,9 @@ Still to be implemented:
   - **B7.3 — Text inputs:** editable text fields.
   - **B7.4 — Buttons:** pressable buttons that do something.
   - **B7.5 — Dropdowns:** select one value from a list.
-- **B8 — Sidenotes:** Tufte-style margin notes, from footnote
-  syntax — which also makes footnotes work at all.
+- **B8 — Sidenotes:** Tufte-style margin notes; source syntax
+  under discussion — standard footnotes `[^label]`, or Paulo's
+  `[&label]` with `[&>right]` / `[&<left]` side markers.
 - **B10 — Source copy:** copy a selection's Markdown source
   rather than its rendering (parked, low priority).
 - **B12 — Breadcrumb bar:** a frozen bar showing the header
@@ -48,7 +49,9 @@ Already implemented:
   (v1.9.0).
 - **B3 — Web loading:** http(s) links load in the pager, HTML
   converted by an external program; a URL argument opens the
-  pager the same way (v1.8.0; URL argument v1.9.0).
+  pager the same way (v1.8.0; URL argument v1.9.0;
+  command-line converter, configurable timeout and loading
+  spinner v1.10.0).
 - **B4 — Indented sections:** headings and their bodies
   indented by level, at the renderer layer (v1.2.0).
 - **B5 — Out-of-place links:** reference definitions make
@@ -61,7 +64,13 @@ Already implemented:
 - **B11 — Session resume:** a no-argument start resumes the
   previous session's full history stack (v1.4.1).
 - **B14 — Mermaid diagrams:** rendered to text by an external
-  mermaid-to-text program (v1.5.0).
+  mermaid-to-text program (v1.5.0; command-line renderer,
+  configurable timeout and loading spinner v1.10.0).
+- **B19 — View source:** `v` toggles between the rendering
+  and the document's Markdown in its original form (v1.10.0).
+- **B20 — Print location on exit:** quitting prints the full
+  path or address of what was being shown, to stdout
+  (v1.10.0).
 
 ## Still to be implemented
 
@@ -90,11 +99,18 @@ at the backlog item it belongs to.
   (password) variant? Length limits?
 - **B7.4 (buttons):** what actions exist — link, anchor jump,
   widget toggle, submission?
-- **B8 (sidenotes):** which margin — right, left, or split? The
+- **B8 (sidenotes):** source syntax — standard footnotes
+  `[^label]` placed in the margin by the renderer, or Paulo's
+  `[&label]` with `[&>right]` / `[&<left]` side markers (Dec 11,
+  2026)? If `[&]`: label form with definitions, or inline content?
+  Direction in the definition or in the marker? Default side for
+  plain `[&label]`? Does `[&]` coexist with `[^]` footnotes or
+  replace them? Which margin — right, left, or split? The
   minimum terminal width for sidenotes, and the fallback below it
   (endnotes)? How long may a note be, and how do colliding notes
   stack? Do markers join the link walk, and what does following one
-  do? How do sidenotes share the margin with `max-indent`?
+  do? How do sidenotes share the margin with `max-indent` and with
+  B1's panel, which owns the left margin?
 - **B12 (breadcrumb bar):** does it take a row from the viewport
   or overlay it? Separator and level markers? Truncation when the
   path is long — drop the highest levels first? Configurable
@@ -226,16 +242,61 @@ The natural source is the footnote syntax documents already use
 (`[^1]` in text, `[^1]: text` as the definition), which glowex
 currently does not process at all: references print literally and
 definitions print as plain paragraphs. B8 therefore also fixes
-footnotes, by giving them somewhere real to go.
+footnotes, by giving them somewhere real to go. Sidenotes as such
+have no Markdown syntax of their own — the established convention
+(Tufte CSS, the pandoc-sidenote filter) is to author footnotes and
+let the renderer place them in the margin. Footnote syntax is the
+one de facto standard (PHP Markdown Extra origin; Pandoc, GitHub,
+Joplin and Obsidian all use it); Pandoc's inline form
+`^[note text]` does not travel.
 
-To refine: margin side (right, left, or split by note parity?);
-minimum terminal width for sidenotes and the exact fallback
-behaviour below it; how much of the margin a note may take and how
-long notes wrap or truncate; collision handling when several
-markers land close together; whether markers join the link walk
-and what following one does (highlight the note? jump in fallback
-mode only?); interaction with `max-indent`, which already competes
-for the same margin space.
+Syntax proposal (Paulo, Dec 11, 2026): `[&sidenote]`,
+`[&>rightnote]`, `[&<leftnote]` — a bracket-sigil extension in
+the same family as Pandoc citations `[@key]` and footnotes
+`[^label]`, with explicit side control no existing syntax has.
+It would make sidenotes a distinct authoring intent from
+footnotes. The cost is portability: it means something only in
+glowex, and renders as literal bracketed text in Joplin or on
+GitHub — acceptable if the documents are files read in glowex,
+not if they are Joplin notes. Two readings to choose between:
+the label form (`[&foo]` in text, `[&foo]: note text` defined
+elsewhere; prose stays clean, multi-paragraph notes inherit the
+footnote indentation convention) and the inline form
+(`[&>the note itself]` at the point of reference, like Pandoc's
+inline footnotes; no definition block, but long notes break the
+source paragraph and the content cannot contain an unescaped
+`]`). Ada's recommendation: label form. Open rulings: direction
+in the definition (`[&>foo]: ...`, marker always plain `[&foo]`
+— direction as a property of the note, so two references cannot
+disagree) or in the marker; default side for plain `[&foo]`
+(recommended: right, since B1's panel owns the left margin, and
+left notes need a fallback rule for when the panel is open —
+flip to right, or drop to endnote); and whether `[&]` coexists
+with `[^]` (the Tufte reading: `[^]` a numbered footnote,
+`[&]` an unnumbered margin note) or replaces footnote syntax
+entirely.
+
+Current-code facts (checked Dec 11, 2026): glamour does not
+enable goldmark's footnote extension (only GFM and definition
+lists), so `[^1]` is not parsed as a footnote at all; the fork
+registers renderers for footnote node kinds but nothing produces
+those nodes. Definition lines `[^1]: ...` and `[&foo]: ...` are
+exposed to reference-definition parsing — goldmark's, and B5's
+scanner, whose regex matches labels `^1` and `&foo` — so B8 must
+claim `^`- and `&`-prefixed labels before either sees them, or
+note definitions will be eaten as link definitions. Markers
+`[^1]` / `[&foo]` likewise parse in goldmark as shortcut
+reference links until claimed.
+
+To refine: the syntax rulings above; margin side (right, left,
+or split by note parity?); minimum terminal width for sidenotes
+and the exact fallback behaviour below it; how much of the
+margin a note may take and how long notes wrap or truncate;
+collision handling when several markers land close together;
+whether markers join the link walk and what following one does
+(highlight the note? jump in fallback mode only?); interaction
+with `max-indent`, which already competes for the same margin
+space, and with B1's panel on the left.
 
 ### B10 — Source copy for a selection
 
@@ -791,6 +852,46 @@ CLI print path stands for print: an invocation that would
 print (a pager requested, or either stream not a terminal)
 fetches nothing and fails with an error and a non-zero exit.
 
+Amendment ruled by Paulo, Dec 11, 2026 — implemented in
+v1.10.0 the same day: the external renderer, for HTML here
+and for Mermaid under B14,
+can be specified with a full command line or a script. This
+supersedes Ada's Dec 9 template-contract proposal (placeholders
+`{url}` / `{html}` / `{stdin}`): the contract stays one fixed
+shape — final URL appended as the last argument, fetched HTML
+on stdin, Markdown on stdout — but the `html_converter` value
+may carry its own arguments, so `mdream --origin` works with no
+wrapper script (an absolute program path in the command line
+covers tools not on PATH). Self-fetching tools (`web2md`,
+`url-to-md`) keep working as before: they ignore stdin and
+fetch the URL argument themselves, at the cost of glowex's
+fetch being duplicated. A script path remains valid as the
+escape hatch for anything a command line cannot express. As
+built: the value is split shell-like (single/double quotes
+and backslash escapes honoured; no shell execution, no pipes,
+redirection or expansion), shared with B14 in
+`ui/cmdline.go`.
+
+Added to the same round (Paulo, Dec 11, 2026) and built with
+it: a configurable timeout for the external renderers — this
+converter and B14's Mermaid renderer, both fixed at 15
+seconds before, which exposed `url-to-md`'s browser startup
+— and a spinner in the status bar while loading. As built:
+one timeout setting per renderer (`html_converter_timeout` /
+`mermaid_renderer_timeout`, integer seconds, default 15,
+zero or invalid falls back to 15); the 15-second web fetch
+timeout stays fixed. The spinner is one loading state
+covering web fetch and conversion, reload, the startup URL
+load, a session-restore fetch, and a document render in
+flight (Mermaid substitution included): ASCII frames
+`| / - \` at ~100 ms at the status bar's left end, with a
+label naming what is loading (the URL for remote loads),
+appearing only after ~200 ms so fast loads never flash it,
+winning the status bar while it shows. Esc during a load
+cancels it — fetch and converter contexts cancelled —
+landing back on the previous document, or the file listing
+for a startup URL load, adding no history stop.
+
 ### B4 — Indented sections
 
 Status: done (v1.2.0) — implemented at the renderer layer through the
@@ -1029,3 +1130,75 @@ a missing/failing renderer leaves the source block as-is. The
 CLI print path still prints the source. Remaining open: diagram
 width against the text column (over-wide output is B9's
 question).
+
+Amendment ruled by Paulo, Dec 11, 2026 — implemented in
+v1.10.0 the same day (same ruling as B3's):
+`mermaid_renderer` can be specified with a full command line
+or a script, e.g. `figurehead convert --color never`,
+instead of a bare program path with glowex appending
+figurehead's arguments. As built: a bare program (one word)
+keeps the legacy appended `convert --color never`, so
+existing bare-path configs keep working; a command line with
+arguments runs verbatim. The diagram cache key is the full
+command string + source. The same round carries the
+configurable renderer timeout and the status-bar loading
+spinner recorded under B3.
+
+### B19 — View source
+
+Status: done (v1.10.0, Dec 11, 2026; proposed by Paulo the
+same day, with the B3/B14 external-renderer round).
+
+A key toggles the pager between the rendered document and its
+Markdown text in original form — the browser's view-source.
+Basic for now (Paulo, Dec 11, 2026): the full document source,
+scrolling with PgUp/PgDn, and not a stop in history. Working
+description: the toggle is a view mode of the current history
+stop, not a stop itself; toggling back restores the rendered
+position exactly (scroll, selection, pan). The source is the
+Markdown the pager rendered — the local file as read, piped
+input as piped, a remote document's fetched or converted
+Markdown (the same definition as B16's source form; the
+original HTML is not kept, so it cannot be shown — settled:
+Markdown source, not HTML). Mermaid blocks show as authored,
+before substitution; implicit and reference-definition links
+show as authored text. View only — editing stays with the
+editor key.
+
+As built (v1.10.0): the key is `v`; plain verbatim lines, no
+line numbers, landing at the top; PgUp/PgDn and the other
+plain scroll keys move, long lines pan under B9; the link
+walk and the TOC panel are off while the source shows and the
+status bar note reads `[source] <note>`; Esc returns to the
+rendered view (dismiss-first), a second Esc is history
+Previous; a code-file document makes `v` a no-op. A local
+file's source is read fresh on entry, so frontmatter shows
+and edits since opening are included; piped input arrives
+whole from the CLI layer for the same reason. Interaction
+with B15 search remains for when it lands.
+
+### B20 — Print location on exit
+
+Status: done (v1.10.0, Dec 11, 2026; proposed by Paulo the
+same day, with the B3/B14 external-renderer round).
+
+When glowex quits, it prints to stdout the full path or
+address of what it was showing — the current stop's absolute
+file path, or a remote document's final URL. Purpose (Paulo,
+Dec 11, 2026): the print happens after exiting, so the
+path/address sits in the terminal ready to be copied and
+pasted. Working description: one bare line, printed after the
+TUI tears down, so it lands in the terminal scrollback — easy
+to copy by hand, and machine-readable for shell use
+(`cd "$(dirname "$(glowex)")"` and the like, in the manner of
+ranger's `--choosedir`). Absolute path as opened, symlinks not
+resolved.
+
+As built (v1.10.0): behind `print_location_on_exit`,
+default on; quitting from the file listing prints the
+browsed directory's absolute path; an anchor stop appends
+its `#fragment` (the slug rides the history entry and the
+saved session); piped input prints nothing; every exit route
+prints, Ctrl+C included. The non-TTY print path is
+unchanged.
+
