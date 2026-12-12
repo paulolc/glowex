@@ -42,7 +42,7 @@ func TestURLArgumentOpensRemoteDocument(t *testing.T) {
 	// as the pager's message flow does.
 	p := mm.pager
 	p.setSize(80, 24)
-	msg := p.openRemoteCmd(srv.URL+"/old", false)()
+	msg := runCmd(t, p.openRemoteCmd(srv.URL+"/old", false))
 	open, isOpen := msg.(openDocMsg)
 	if !isOpen {
 		t.Fatalf("the URL argument load produced %T, want openDocMsg", msg)
@@ -54,9 +54,9 @@ func TestURLArgumentOpensRemoteDocument(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("openDocMsg produced no render command")
 	}
-	rendered, isRendered := cmd().(contentRenderedMsg)
+	rendered, isRendered := runCmd(t, cmd).(contentRenderedMsg)
 	if !isRendered {
-		t.Fatalf("the render produced %T, want contentRenderedMsg", cmd())
+		t.Fatalf("the render produced %T, want contentRenderedMsg", rendered)
 	}
 	p, _ = p.update(rendered)
 

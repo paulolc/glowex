@@ -50,7 +50,86 @@ func NewProgram(cfg Config, content string) (*tea.Program, func()) {
 	return tea.NewProgram(m), func() {}
 }
 
-type errMsg struct{ err error }
+// FinalLocation is the line glowex prints to stdout after the
+// TUI quits (design B20): the full path or address of what it
+// was showing, ready to copy and paste from the terminal. It
+// takes the final model prog.Run returned — the plain model,
+// or the text-sizing paintModel wrapping it — and returns ""
+// when print_location_on_exit is off or there is nothing to
+// print (piped input).
+func FinalLocation(final tea.Model) string {
+	switch m := final.(type) {
+	case model:
+		return m.exitLocation()
+	case paintModel:
+		return FinalLocation(m.inner)
+	}
+	return ""
+}
+
+// exitLocation computes the B20 line from the final state: the
+// current document's absolute path or final URL (with
+// #fragment on an anchor stop), or the browsed directory's
+// absolute path when quitting from the file listing.
+func (m model) exitLocation() string {
+	if !m.common.cfg.PrintLocationOnExit {
+		return ""
+	}
+	if m.state == stateShowDocument {
+		return m.pager.exitLocation()
+	}
+	dir := m.common.cwd
+	if dir == "" {
+		dir = m.common.cfg.Path
+	}
+	if dir == "" {
+		dir, _ = os.Getwd()
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		// The configured path names a file (a document was
+		// opened from it and the reader returned to the
+		// listing): the listing browses its directory.
+		dir = filepath.Dir(dir)
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		return abs
+	}
+	return dir
+}
+
+// exitLocation is the pager's B20 line: the current stop's
+// absolute file path as opened (symlinks not resolved) or a
+// remote document's final URL, with #fragment appended on an
+// anchor stop. Piped input has no path and prints nothing; a
+// startup URL load that never landed still prints its address.
+func (m *pagerModel) exitLocation() string {
+	path := m.renderedPath
+	if path == "" {
+		path = m.currentDocument.localPath
+	}
+	if path == "" {
+		return ""
+	}
+	loc := path
+	if !isRemoteURL(path) {
+		if abs, err := filepath.Abs(path); err == nil {
+			loc = abs
+		}
+	}
+	if m.histIdx >= 0 && m.histIdx < len(m.hist) {
+		if e := m.hist[m.histIdx]; e.anchor && e.anchorSlug != "" && e.path == path {
+			loc += "#" + e.anchorSlug
+		}
+	}
+	return loc
+}
+
+type errMsg struct {
+	err error
+	// loadID ties a render failure to its tracked load
+	// (v1.10.0), so the spinner ends with it.
+	loadID int
+}
 
 func (e errMsg) Error() string { return e.err.Error() }
 
@@ -247,7 +326,14 @@ func (m model) Init() tea.Cmd {
 			// instead of rendering an empty body (design B3).
 			cmds = append(cmds, m.pager.openRemoteCmd(url, false))
 		} else {
-			cmds = append(cmds, renderWithGlamour(m.pager, m.pager.currentDocument.Body))
+			body := m.pager.currentDocument.Body
+			if m.pager.currentDocument.localPath == "" {
+				// Piped input: the body is the input as piped
+				// (view source shows it whole, design B19);
+				// frontmatter comes off for the render only.
+				body = string(utils.RemoveFrontmatter([]byte(body)))
+			}
+			cmds = append(cmds, m.pager.renderCmd(body, nil, ""))
 		}
 	}
 
@@ -332,10 +418,22 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, findNextLocalFile(m))
 
 	case fetchedMarkdownMsg:
-		// We've loaded a markdown file's contents for rendering
+		// We've loaded a markdown file's contents for rendering.
+		// A reload landing while the source shows returns to
+		// the rendered view (design B19).
+		m.pager.exitSourceView()
+		prev := m.pager.currentDocument
+		prevBase := m.pager.remoteBase
 		m.pager.currentDocument = *msg
 		body := string(utils.RemoveFrontmatter([]byte(msg.Body)))
-		cmds = append(cmds, renderWithGlamour(m.pager, body))
+		if prev.localPath != "" && prev.localPath != msg.localPath {
+			// Opening a different document (from the listing):
+			// Esc during its render lands back on the previous
+			// one (v1.10.0).
+			cmds = append(cmds, m.pager.renderCmd(body, &prev, prevBase))
+		} else {
+			cmds = append(cmds, m.pager.renderCmd(body, nil, ""))
+		}
 
 	case contentRenderedMsg:
 		m.state = stateShowDocument
@@ -451,7 +549,7 @@ func findLocalFiles(m commonModel) tea.Cmd {
 		// Note that this is one error check for both cases above
 		if err != nil {
 			log.Error("error finding local files", "error", err)
-			return errMsg{err}
+			return errMsg{err: err}
 		}
 
 		log.Debug("local directory is", "cwd", cwd)
@@ -466,7 +564,7 @@ func findLocalFiles(m commonModel) tea.Cmd {
 
 		if err != nil {
 			log.Error("error finding local files", "error", err)
-			return errMsg{err}
+			return errMsg{err: err}
 		}
 
 		return initLocalFileSearchMsg{ch: ch, cwd: cwd}

@@ -841,13 +841,13 @@ func (m stashModel) populatedView() string {
 func loadLocalMarkdown(md *markdown) tea.Cmd {
 	return func() tea.Msg {
 		if md.localPath == "" {
-			return errMsg{errors.New("could not load file: missing path")}
+			return errMsg{err: errors.New("could not load file: missing path")}
 		}
 
 		data, err := os.ReadFile(md.localPath)
 		if err != nil {
 			log.Debug("error reading local file", "error", err)
-			return errMsg{err}
+			return errMsg{err: err}
 		}
 		md.Body = string(data)
 		return fetchedMarkdownMsg(md)

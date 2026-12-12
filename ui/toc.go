@@ -436,7 +436,7 @@ func (m *pagerModel) followTocEntry(idx int) (tea.Cmd, bool) {
 		m.tocOverride = tocOvrClosed
 	}
 	m.tocSel = -1
-	return m.jumpToLine(line)
+	return m.jumpToLine(line, m.slugForLine(line))
 }
 
 // tocHandleAt reports whether screen cell (x, y) is the open
@@ -617,7 +617,9 @@ func (m *pagerModel) tocHoverAt(x, y int) {
 // the text layout is identical whether the panel is open or
 // closed.
 func (m pagerModel) paintTocPanel(view string) string {
-	if len(m.toc) == 0 {
+	if len(m.toc) == 0 || m.sourceView {
+		// The panel describes the rendering; it is hidden
+		// while the source shows (design B19).
 		return view
 	}
 	h := m.viewport.Height()

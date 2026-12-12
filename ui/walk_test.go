@@ -370,7 +370,7 @@ func TestPagerFollowAndHistory(t *testing.T) {
 	if cmd2 == nil {
 		t.Fatal("openDocMsg should trigger a render")
 	}
-	rendered := cmd2()
+	rendered := runCmd(t, cmd2)
 	crm, ok := rendered.(contentRenderedMsg)
 	if !ok {
 		t.Fatalf("render produced %T", rendered)
@@ -394,7 +394,7 @@ func TestPagerFollowAndHistory(t *testing.T) {
 	msg = cmd()
 	openMsg = msg.(openDocMsg)
 	m, cmd2 = m.update(openMsg)
-	m, _ = m.update(cmd2())
+	m, _ = m.update(runCmd(t, cmd2))
 	if filepath.Base(m.currentDocument.localPath) != "bible-books.md" {
 		t.Fatalf("after back, doc = %q", m.currentDocument.localPath)
 	}
@@ -409,7 +409,7 @@ func TestPagerFollowAndHistory(t *testing.T) {
 	cmd, _ = m.historyMove(1)
 	msg = cmd()
 	m, cmd2 = m.update(msg.(openDocMsg))
-	m, _ = m.update(cmd2())
+	m, _ = m.update(runCmd(t, cmd2))
 	if filepath.Base(m.currentDocument.localPath) != "other.md" {
 		t.Fatalf("after forward, doc = %q", m.currentDocument.localPath)
 	}
@@ -417,7 +417,7 @@ func TestPagerFollowAndHistory(t *testing.T) {
 	// Back, then back again at the oldest entry: exit to the listing.
 	cmd, _ = m.historyMove(-1)
 	m, cmd2 = m.update(cmd().(openDocMsg))
-	m, _ = m.update(cmd2())
+	m, _ = m.update(runCmd(t, cmd2))
 	cmd, ok = m.historyMove(-1)
 	if !ok || cmd == nil {
 		t.Fatal("back at oldest entry should emit the exit command")

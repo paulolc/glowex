@@ -45,9 +45,10 @@ import (
 // bypasses the cache and refreshes the entry.
 
 const (
-	webFetchTimeout     = 15 * time.Second
-	webConverterTimeout = 15 * time.Second
-	webMaxBodyBytes     = 5 << 20 // 5 MiB
+	// webFetchTimeout bounds the fetch itself; unlike the
+	// converter timeout it is not configurable (v1.10.0).
+	webFetchTimeout = 15 * time.Second
+	webMaxBodyBytes = 5 << 20 // 5 MiB
 )
 
 // isRemoteURL reports whether s is an http(s) URL with a host —
@@ -76,13 +77,17 @@ type webLoadResult struct {
 type webLoadFailedMsg struct {
 	url string
 	err error
+	// loadID ties the failure to the tracked load (v1.10.0); a
+	// cancelled load's failure is dropped silently.
+	loadID int
 }
 
 // webExternalMsg asks the pager to hand a URL to the OS opener:
 // an HTML target followed while html_converter is empty (design
 // B3, Q12).
 type webExternalMsg struct {
-	url string
+	url    string
+	loadID int
 }
 
 // loadRemoteDocument loads the document at rawURL, cache-first
@@ -91,12 +96,19 @@ type webExternalMsg struct {
 // converter, and stores the resulting Markdown in the cache
 // under the final URL.
 func loadRemoteDocument(cfg Config, cache *webCache, rawURL string, bypass bool) webLoadResult {
+	return loadRemoteDocumentCtx(context.Background(), cfg, cache, rawURL, bypass)
+}
+
+// loadRemoteDocumentCtx is loadRemoteDocument under a context
+// the pager can cancel with Esc (v1.10.0): cancelling aborts
+// the fetch and the converter alike.
+func loadRemoteDocumentCtx(ctx context.Context, cfg Config, cache *webCache, rawURL string, bypass bool) webLoadResult {
 	if !bypass {
 		if body, ok := cache.get(cfg, rawURL); ok {
 			return webLoadResult{md: markdown{localPath: rawURL, Note: rawURL, Body: body}}
 		}
 	}
-	data, contentType, finalURL, err := fetchWebPage(cfg, rawURL)
+	data, contentType, finalURL, err := fetchWebPage(ctx, cfg, rawURL)
 	if err != nil {
 		return webLoadResult{err: err}
 	}
@@ -109,10 +121,10 @@ func loadRemoteDocument(cfg Config, cache *webCache, rawURL string, bypass bool)
 	if classifyWebTarget(contentType, finalURL) == webMarkdown {
 		body = string(data)
 	} else {
-		if cfg.HTMLConverter == "" {
+		if strings.TrimSpace(cfg.HTMLConverter) == "" {
 			return webLoadResult{external: rawURL}
 		}
-		converted, err := convertHTMLPage(cfg.HTMLConverter, finalURL, data)
+		converted, err := convertHTMLPage(ctx, cfg, finalURL, data)
 		if err != nil {
 			return webLoadResult{err: err}
 		}
@@ -125,12 +137,12 @@ func loadRemoteDocument(cfg Config, cache *webCache, rawURL string, bypass bool)
 // fetchWebPage GETs rawURL with the pager's limits and returns
 // the body, the response's content type, and the final URL after
 // redirects.
-func fetchWebPage(cfg Config, rawURL string) (data []byte, contentType, finalURL string, err error) {
+func fetchWebPage(ctx context.Context, cfg Config, rawURL string) (data []byte, contentType, finalURL string, err error) {
 	ua := cfg.UserAgent
 	if ua == "" {
 		ua = "glowex"
 	}
-	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, "", "", fmt.Errorf("cannot load %s: %w", rawURL, err)
 	}
@@ -189,19 +201,40 @@ func classifyWebTarget(contentType, finalURL string) webTargetKind {
 }
 
 // convertHTMLPage runs the configured converter on one fetched
-// page: the page's final URL is the argument (so the converter
-// can absolutise links itself), the HTML is on stdin, and the
-// converted Markdown is read from stdout — the B14 invocation
-// shape. Relative destinations the converter leaves relative are
-// resolved by glowex at follow time (design B3, Q2).
-func convertHTMLPage(converter, pageURL string, html []byte) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), webConverterTimeout)
+// page: the converter value is a command line or a script path
+// (v1.10.0), the page's final URL is appended as the last
+// argument (so `mdream --origin` works unwrapped, and a
+// self-fetching tool can ignore stdin), the HTML is on stdin,
+// and the converted Markdown is read from stdout — the B14
+// invocation shape. Relative destinations the converter leaves
+// relative are resolved by glowex at follow time (design B3,
+// Q2). The run is bounded by html_converter_timeout and by the
+// caller's context, which Esc cancels.
+func convertHTMLPage(ctx context.Context, cfg Config, pageURL string, html []byte) (string, error) {
+	converter := cfg.HTMLConverter
+	argv, err := splitCommandLine(converter)
+	if err != nil {
+		return "", fmt.Errorf("converter %s: %w", converter, err)
+	}
+	if len(argv) == 0 {
+		return "", fmt.Errorf("converter %s: empty command line", converter)
+	}
+	timeout := rendererTimeout(cfg.HTMLConverterTimeout)
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, converter, pageURL) //nolint:gosec // the converter is the user's own configured command
+	argv = append(argv, pageURL)
+	cmd := exec.CommandContext(runCtx, argv[0], argv[1:]...) //nolint:gosec // the converter is the user's own configured command
+	// A converter that spawns children (a browser, say) leaves
+	// them holding the stdout pipe after the kill; bound the
+	// wait for it so the timeout is real.
+	cmd.WaitDelay = time.Second
 	cmd.Stdin = bytes.NewReader(html)
 	out, err := cmd.Output()
-	if ctx.Err() == context.DeadlineExceeded {
-		return "", fmt.Errorf("converter %s timed out after %s", converter, webConverterTimeout)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if runCtx.Err() == context.DeadlineExceeded {
+		return "", fmt.Errorf("converter %s timed out after %s", converter, timeout)
 	}
 	if err != nil {
 		return "", fmt.Errorf("converter %s failed: %w", converter, err)

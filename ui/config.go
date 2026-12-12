@@ -32,9 +32,17 @@ type Config struct {
 	StateFile string
 
 	// MermaidRenderer is the external mermaid-to-text command
-	// (design B14): a path or a name resolved on PATH. Empty
-	// disables diagram rendering.
+	// (design B14): a full command line or a script path
+	// (v1.10.0). A bare program (one word) keeps the legacy
+	// invocation — glowex appends figurehead's
+	// `convert --color never`; a command line with arguments is
+	// run verbatim. Empty disables diagram rendering.
 	MermaidRenderer string
+
+	// MermaidRendererTimeout bounds one renderer run, in
+	// seconds (v1.10.0); values below 1 select the default of
+	// 15.
+	MermaidRendererTimeout int
 
 	// MermaidCacheDir caches rendered diagrams by content hash
 	// (design B14); empty selects the user's cache directory. Set
@@ -42,11 +50,23 @@ type Config struct {
 	MermaidCacheDir string
 
 	// HTMLConverter is the external HTML-to-Markdown command
-	// (design B3): a path or a name resolved on PATH, invoked
-	// with the page URL as its argument and the HTML on stdin.
-	// Empty disables HTML loading (HTML links return to the OS
-	// opener); Markdown targets still load.
+	// (design B3): a full command line or a script path
+	// (v1.10.0), invoked with the page's final URL appended as
+	// the last argument and the HTML on stdin — so
+	// `mdream --origin` works unwrapped. Empty disables HTML
+	// loading (HTML links return to the OS opener); Markdown
+	// targets still load.
 	HTMLConverter string
+
+	// HTMLConverterTimeout bounds one converter run, in seconds
+	// (v1.10.0); values below 1 select the default of 15.
+	HTMLConverterTimeout int
+
+	// PrintLocationOnExit prints the full path or address of
+	// what the TUI was showing to stdout after it quits (design
+	// B20), ready to copy and paste. Default true (wired by
+	// main); the non-TTY print path never prints it.
+	PrintLocationOnExit bool
 
 	// WebCache selects the remote-document cache (design B3):
 	// "disk" (the default) keeps loaded pages on disk in a

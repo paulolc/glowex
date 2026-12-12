@@ -87,7 +87,7 @@ func renderPagerFor(t *testing.T, dir, path, note string, w, h int) pagerModel {
 // to completion.
 func driveFollow(t *testing.T, m pagerModel, cmd tea.Cmd) pagerModel {
 	t.Helper()
-	msg := cmd()
+	msg := runCmd(t, cmd)
 	openMsg, ok := msg.(openDocMsg)
 	if !ok {
 		t.Fatalf("command produced %T, want openDocMsg", msg)
@@ -97,7 +97,7 @@ func driveFollow(t *testing.T, m pagerModel, cmd tea.Cmd) pagerModel {
 	if cmd2 == nil {
 		t.Fatal("openDocMsg should trigger a render")
 	}
-	m, _ = m.update(cmd2())
+	m, _ = m.update(runCmd(t, cmd2))
 	return m
 }
 

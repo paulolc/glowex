@@ -29,8 +29,20 @@ implicit_links: true
 history_size: 100
 # resume the previous session (full history) when starting without a file argument
 resume: true
-# external mermaid-to-text renderer for mermaid blocks (path or PATH name; empty disables)
+# external mermaid-to-text renderer for mermaid blocks: a full command line
+# or a script path (a bare program keeps the legacy "convert --color never"
+# arguments; empty disables)
 mermaid_renderer: figurehead
+# seconds before a mermaid renderer run is killed (below 1 means 15)
+mermaid_renderer_timeout: 15
+# external HTML-to-Markdown converter for http(s) links: a full command line
+# or a script path, run with the page URL as last argument and the HTML on
+# stdin, e.g. "mdream --origin" (empty: HTML links open in the browser)
+html_converter: ""
+# seconds before an HTML converter run is killed (below 1 means 15)
+html_converter_timeout: 15
+# print the full path or address being shown to stdout after quitting
+print_location_on_exit: true
 `
 
 var configCmd = &cobra.Command{

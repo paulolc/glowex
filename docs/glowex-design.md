@@ -1297,6 +1297,119 @@ capability are a PATCH bump). The source default of the
 `Version` variable in `main.go` is `1.9.3`. No git tag is
 created before acceptance.
 
+## v1.10.0 — Renderer command lines, timeouts, loading spinner, view source, print on exit (backlog B3/B14 amendment, B19, B20)
+
+Five pieces ordered by Paulo on Dec 11, 2026, after a
+discussion round the same day.
+
+**External renderer command lines.** `html_converter` and
+`mermaid_renderer` may be a full command line or a script
+path, superseding the Dec 9 template-contract proposal. One
+shared splitter (`ui/cmdline.go`) turns the value into argv:
+whitespace separates, single quotes quote literally, double
+quotes quote with backslash escapes, a backslash outside
+quotes escapes the next character; no shell is run, so pipes,
+redirection and expansion do not exist. HTML keeps its fixed
+shape — final URL appended as the last argument, fetched HTML
+on stdin, Markdown on stdout — so `mdream --origin` works
+unwrapped and an absolute program path covers tools not on
+PATH; self-fetching tools ignore stdin as before. Mermaid: a
+bare program (one word) keeps the legacy invocation, glowex
+appending figurehead's `convert --color never`, so existing
+bare-path configs keep working; a command line with arguments
+runs verbatim. The diagram cache key is the full command
+string plus the source. An empty or all-whitespace value
+keeps the disabled semantics on both sides.
+
+**Configurable renderer timeouts.** `html_converter_timeout`
+and `mermaid_renderer_timeout`, integer seconds, default 15;
+zero, negative or invalid falls back to 15, so a hung
+renderer cannot hang the pager indefinitely. The 15-second
+web fetch timeout stays fixed. Both subprocess waits carry a
+one-second `WaitDelay`: a renderer that spawns children (a
+browser, say) leaves them holding the stdout pipe after the
+timeout kill, and without the bound the wait outlasts the
+timeout by the child's lifetime.
+
+**Loading spinner and Esc cancel.** One loading state
+(`ui/loading.go`, a tracker shared by every copy of the pager
+model) covers web fetch and conversion, reload, the startup
+URL load, a session-restore fetch, and a document render in
+flight — Mermaid substitution included, since it runs inside
+the render. Loads are identified by generation; a new load
+supersedes and cancels the one in flight, and a cancelled or
+superseded load's result is dropped when it arrives, so
+following a second link while the first still loads cannot
+land the reader on the first. While a load runs past ~200 ms
+the status bar's left end shows an ASCII spinner
+(`| / - \`, ~100 ms frames — braille risks tofu in fonts
+without coverage) and a label naming what is loading, the
+URL for remote loads; the spinner wins the status bar, and
+on completion or failure the existing status-message
+behaviour takes over unchanged. Esc during a load cancels it
+where a landing exists: a web load always (fetch and
+converter contexts cancelled; back on the previous document,
+the listing for a startup URL or session-restore load, the
+came-from stop for a history restore with its target stop
+kept), and a navigation render (back on the document it was
+replacing, its renderer subprocesses killed through the
+render's context). A same-document render — resize, reload,
+first paint — is not Esc-cancellable; Esc keeps its ordinary
+meaning there. A cancelled load adds no history stop and
+surfaces no error. The spinner lives in the status bar only,
+so the text-sizing raw paint path paints it like any other
+frame content.
+
+**View source (B19, basic).** `v` toggles between the
+rendered document and its Markdown in original form: a local
+file as read (read fresh on entry, frontmatter included),
+piped input as piped (the CLI layer now hands the TUI the
+input whole; frontmatter comes off for the render only), a
+remote document's fetched or converted Markdown, never the
+original HTML. Mermaid blocks show as authored fences. Plain
+verbatim lines, no line numbers, landing at the top;
+PgUp/PgDn and the other plain scroll keys move, long lines
+pan under B9 (the pan fields swap with the view). Not a
+history stop: `v` again or Esc restores the rendered
+position exactly — scroll, link selection, pan, and a text
+selection survives the round trip. The link walk, mouse
+following and the TOC panel are off while the source shows;
+the status bar note reads `[source] <note>`. A code-file
+document makes `v` a no-op. A reload landing under source
+view returns to the rendered view.
+
+**Print location on exit (B20).** After the TUI tears down,
+glowex prints one bare line to stdout: the current stop's
+absolute file path as opened (symlinks not resolved) or a
+remote document's final URL, with `#fragment` appended on an
+anchor stop — the slug now rides the history entry and the
+saved session, TOC follows resolving it by heading line.
+Quitting from the file listing prints the browsed
+directory's absolute path; piped input prints nothing; every
+exit route prints, Ctrl+C included. Behind
+`print_location_on_exit`, default on. The non-TTY print path
+is unchanged. Purpose, in Paulo's words: the path or address
+sits in the terminal after exiting, ready to copy and paste.
+
+Tests: `ui/v1100_test.go` (splitter table incl. quotes and
+escapes; timeout resolution; a converter stub requiring its
+own argument before the URL; converter and renderer timeouts
+against sleeping stubs; mermaid bare-path legacy versus
+verbatim command line and the cache key; spinner delay,
+frames, supersede; Esc cancel of a web follow, the startup
+URL load, a history restore and a navigation render, each
+against a blocking server or an unlanded render; view-source
+toggle/restore/not-a-stop/Esc/code-document/remote/piped;
+exit location for file, anchor, remote, piped, listing,
+switch off, and the paintModel wrapper). Existing tests that
+executed load commands directly learned to unwrap the batch
+a tracked load returns (`runCmd` in `ui/loading_test.go`).
+
+The release is glowex 1.10.0 (new capability is a MINOR
+bump). The source default of the `Version` variable in
+`main.go` is `1.10.0`. No git tag is created before
+acceptance.
+
 ## Commands
 
 ```

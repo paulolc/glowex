@@ -1,0 +1,149 @@
+package ui
+
+import (
+	"os"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/paulolc/glowex/utils"
+)
+
+// View source (design B19, v1.10.0): `v` toggles the pager
+// between the rendered document and its Markdown text in
+// original form — the browser's view-source, basic for now.
+// The source is the Markdown the pager rendered: a local file
+// as read (frontmatter included), piped input as piped, a
+// remote document's fetched or converted Markdown, never the
+// original HTML. Mermaid blocks show as authored fences. The
+// full document shows as plain verbatim lines, no line
+// numbers, landing at the top; PgUp/PgDn and the pager's other
+// plain scroll keys move through it, and long lines pan under
+// design B9. It is a view mode of the current history stop,
+// not a stop itself: toggling back — `v` again, or Esc —
+// restores the rendered position exactly. The link walk and
+// the table-of-contents panel describe the rendering, so both
+// are off while the source shows; the status bar says so.
+
+// savedRenderedView is the rendered view's position, held
+// while the source shows.
+type savedRenderedView struct {
+	yoff         int
+	selIdx       int
+	hoff         int
+	maxLineWidth int
+}
+
+// isCodeDocument reports whether the current document is a
+// code file rather than Markdown — the glamourRender
+// classification, with piped input (no path) counted as
+// Markdown. View source is a no-op on a code document: it
+// already shows its source.
+func (m *pagerModel) isCodeDocument() bool {
+	return m.remoteBase == "" && m.currentDocument.localPath != "" &&
+		!utils.IsMarkdownFile(m.currentDocument.Note)
+}
+
+// documentSource is the current document's Markdown in
+// original form. A local file is read fresh, so frontmatter
+// the render stripped is present and edits since opening show;
+// a file that has vanished falls back to the body as loaded.
+// Piped and remote documents carry their source in the body.
+func (m *pagerModel) documentSource() string {
+	if m.remoteBase == "" && m.currentDocument.localPath != "" {
+		if data, err := os.ReadFile(m.currentDocument.localPath); err == nil {
+			return string(data)
+		}
+	}
+	return m.currentDocument.Body
+}
+
+// enterSourceView switches the viewport to the source. The
+// rendered position is saved whole; the pan fields are handed
+// to the source, whose widest line sets its own pan range.
+func (m *pagerModel) enterSourceView() {
+	if m.sourceView || m.isCodeDocument() {
+		return
+	}
+	m.savedView = &savedRenderedView{
+		yoff:         m.viewport.YOffset(),
+		selIdx:       m.selIdx,
+		hoff:         m.hoff,
+		maxLineWidth: m.maxLineWidth,
+	}
+	// Tabs would break the pan transform's cell accounting;
+	// expand them to the usual stop.
+	m.sourceContent = strings.ReplaceAll(m.documentSource(), "\t", "    ")
+	m.sourceView = true
+	m.hoff = 0
+	m.maxLineWidth = widestLineWidth(m.sourceContent)
+	m.refreshContent()
+	m.viewport.SetYOffset(0)
+}
+
+// exitSourceView returns to the rendered document, restoring
+// its position exactly. It is a no-op outside source view, so
+// navigation paths can call it unconditionally.
+func (m *pagerModel) exitSourceView() {
+	if !m.sourceView {
+		return
+	}
+	m.sourceView = false
+	m.sourceContent = ""
+	if m.savedView != nil {
+		m.selIdx = m.savedView.selIdx
+		m.hoff = m.savedView.hoff
+		m.maxLineWidth = m.savedView.maxLineWidth
+		m.clampHoff()
+		m.refreshContent()
+		m.viewport.SetYOffset(m.savedView.yoff)
+		m.savedView = nil
+	} else {
+		m.refreshContent()
+	}
+	m.syncTocPanel()
+}
+
+// sourceViewKey handles one key press while the source shows.
+// Scrolling and panning work; the link walk, the panel and the
+// document actions (edit, copy, reload, follow) do not — the
+// source is for reading. History keys leave the source first,
+// so the stop they capture is the rendered view's.
+func (m *pagerModel) sourceViewKey(msg tea.KeyPressMsg) tea.Cmd {
+	switch msg.String() {
+	case "v", keyEsc:
+		m.exitSourceView()
+	case "pgdown", "f", " ":
+		m.viewport.PageDown()
+	case "pgup", "b":
+		m.viewport.PageUp()
+	case "d":
+		m.viewport.HalfPageDown()
+	case "u":
+		m.viewport.HalfPageUp()
+	case "down", "j":
+		m.viewport.ScrollDown(1)
+	case "up", "k":
+		m.viewport.ScrollUp(1)
+	case "home", "g":
+		m.viewport.GotoTop()
+	case "end", "G":
+		m.viewport.GotoBottom()
+	case "left":
+		m.panStep(dirLeft)
+	case "right":
+		m.panStep(dirRight)
+	case "?":
+		m.toggleHelp()
+	case "shift+left":
+		m.exitSourceView()
+		if cmd, ok := m.historyMove(-1); ok {
+			return cmd
+		}
+	case "shift+right":
+		m.exitSourceView()
+		if cmd, ok := m.historyMove(1); ok {
+			return cmd
+		}
+	}
+	return nil
+}

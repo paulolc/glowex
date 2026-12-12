@@ -21,6 +21,9 @@ type sessionStop struct {
 	Sel    int    `json:"sel"`
 	Hoff   int    `json:"hoff,omitempty"`
 	Anchor bool   `json:"anchor,omitempty"`
+	// AnchorSlug is an anchor stop's fragment, for the exit
+	// line (design B20).
+	AnchorSlug string `json:"anchorSlug,omitempty"`
 }
 
 type sessionState struct {
@@ -95,7 +98,7 @@ func (m *pagerModel) saveSession() {
 	s := sessionState{Version: sessionVersion, Index: m.histIdx}
 	for _, e := range m.hist {
 		s.Stops = append(s.Stops, sessionStop{
-			Path: e.path, Note: e.note, Yoff: e.yoff, Sel: e.sel, Hoff: e.hoff, Anchor: e.anchor,
+			Path: e.path, Note: e.note, Yoff: e.yoff, Sel: e.sel, Hoff: e.hoff, Anchor: e.anchor, AnchorSlug: e.anchorSlug,
 		})
 	}
 	data, err := json.Marshal(s)

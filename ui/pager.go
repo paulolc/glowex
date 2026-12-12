@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"net/url"
@@ -35,6 +36,10 @@ type (
 		content string
 		links   []docLink
 		anchors map[string]int
+		// loadID ties the render to the loading state that
+		// tracked it (v1.10.0): a cancelled render's result is
+		// dropped, a landed one ends the spinner.
+		loadID int
 		// headings and margin feed the table-of-contents panel
 		// (design B1): the document's headings in rendered
 		// coordinates and the margin it was rendered with.
@@ -56,6 +61,10 @@ type exitPagerMsg struct{}
 // openDocMsg carries a document the pager opened by following a link.
 type openDocMsg struct {
 	md markdown
+	// loadID ties a remote document to the web load that
+	// fetched it (v1.10.0); 0 for a local file, which no
+	// loading state tracks.
+	loadID int
 }
 
 // histEntry is one stop in the pager's back/forward history.
@@ -71,6 +80,9 @@ type histEntry struct {
 	// arriving at one with no stored selection selects the first
 	// link at or after the stop's position.
 	anchor bool
+	// anchorSlug is the fragment an anchor stop was created
+	// for, so quitting on it prints path#fragment (design B20).
+	anchorSlug string
 }
 
 type pagerState int
@@ -165,6 +177,24 @@ type pagerModel struct {
 	tocPress    tocPressKind
 	tocPressRow int
 
+	// Loading state (v1.10.0; ui/loading.go): the tracker is a
+	// pointer shared by every copy of the model. renderCtx is
+	// the in-flight render's context, set by renderCmd and
+	// carried into the render's copy of the model so Esc can
+	// kill its renderer subprocesses.
+	loadState *loadTracker
+	renderCtx context.Context
+
+	// View source (design B19; ui/sourceview.go): while
+	// sourceView is set the viewport shows the document's
+	// Markdown verbatim and the rendered view's position is
+	// held in savedView, restored exactly on toggle back. The
+	// pan fields (hoff, maxLineWidth) describe whichever view
+	// is showing; savedView carries the rendered view's.
+	sourceView    bool
+	sourceContent string
+	savedView     *savedRenderedView
+
 	watcher *fsnotify.Watcher
 }
 
@@ -182,6 +212,7 @@ func newPagerModel(common *commonModel) pagerModel {
 		tocSavedSel: -1,
 		tocHover:    -1,
 		tocCur:      -2,
+		loadState:   &loadTracker{},
 	}
 	m.initWatcher()
 	return m
@@ -258,6 +289,15 @@ func (m *pagerModel) unload() {
 	m.pendingRemoteResume = ""
 	m.pendingAnchor = ""
 	m.pendingRestore = nil
+	// Leaving the pager cancels any load still in flight, so
+	// its result cannot resurrect the document over the
+	// listing (v1.10.0); source view does not survive either.
+	if t := m.loads(); t.cur != nil {
+		t.markCancelled(t.cur)
+	}
+	m.sourceView = false
+	m.sourceContent = ""
+	m.savedView = nil
 	m.unwatchFile()
 }
 
@@ -301,7 +341,7 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 		m.hist = m.hist[:0]
 		for _, stop := range sess.Stops {
 			m.hist = append(m.hist, histEntry{
-				path: stop.Path, note: stop.Note, yoff: stop.Yoff, sel: stop.Sel, hoff: stop.Hoff, anchor: stop.Anchor,
+				path: stop.Path, note: stop.Note, yoff: stop.Yoff, sel: stop.Sel, hoff: stop.Hoff, anchor: stop.Anchor, anchorSlug: stop.AnchorSlug,
 			})
 		}
 		m.histIdx = sess.Index
@@ -325,9 +365,14 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 
 	if !linksEqual(m.links, msg.links) {
 		m.selIdx = -1
+		if m.savedView != nil {
+			m.savedView.selIdx = -1
+		}
 	}
 	m.cleanContent = msg.content
-	m.tsel = textSel{} // a fresh page drops any text selection
+	if !m.sourceView {
+		m.tsel = textSel{} // a fresh page drops any text selection
+	}
 	m.links = msg.links
 	m.anchors = msg.anchors
 	// The table-of-contents panel (design B1) takes the new
@@ -359,7 +404,13 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 	// stop's remembered offset in the block below; a newly opened
 	// document starts unpanned; a reload or resize of the same
 	// document keeps the live offset, clamped to the new content.
-	m.maxLineWidth = widestLineWidth(msg.content)
+	// A resize render landing under source view updates the
+	// saved rendered width, not the source's pan range (B19).
+	if m.sourceView && m.savedView != nil {
+		m.savedView.maxLineWidth = widestLineWidth(msg.content)
+	} else {
+		m.maxLineWidth = widestLineWidth(msg.content)
+	}
 	if m.pendingRestore == nil && navigated {
 		m.hoff = 0
 	}
@@ -405,6 +456,7 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 				if m.histIdx >= 0 && m.histIdx < len(m.hist) {
 					m.hist[m.histIdx].yoff = line
 					m.hist[m.histIdx].anchor = true
+					m.hist[m.histIdx].anchorSlug = slug
 				}
 				m.viewport.SetYOffset(line)
 			case hadRestore:
@@ -416,7 +468,7 @@ func (m *pagerModel) onContentRendered(msg contentRenderedMsg) {
 				if line != m.viewport.YOffset() {
 					m.captureCurrentEntry()
 					m.hist = append(m.hist[:m.histIdx+1], histEntry{
-						path: path, note: note, yoff: line, sel: -1, hoff: m.hoff, anchor: true,
+						path: path, note: note, yoff: line, sel: -1, hoff: m.hoff, anchor: true, anchorSlug: slug,
 					})
 					m.histIdx++
 					m.trimHistory()
@@ -457,6 +509,16 @@ func linksEqual(a, b []docLink) bool {
 // offset. Link and selection fragments are applied in a single pass:
 // both sets of offsets address the clean content.
 func (m *pagerModel) refreshContent() {
+	if m.sourceView {
+		// View source (design B19): plain verbatim lines
+		// through the same pan transform, so long lines stay
+		// reachable. No link or selection styling — those
+		// describe the rendering.
+		y := m.viewport.YOffset()
+		m.viewport.SetContent(m.applyPan(m.sourceContent))
+		m.viewport.SetYOffset(y)
+		return
+	}
 	s := m.cleanContent
 	var styled []fragStyle
 	if len(m.links) > 0 {
@@ -714,14 +776,23 @@ func scoreLess(a, b [3]int) bool {
 // history entry.
 func (m *pagerModel) captureCurrentEntry() {
 	if m.histIdx >= 0 && m.histIdx < len(m.hist) {
-		m.hist[m.histIdx] = histEntry{
-			path:   m.renderedPath,
-			note:   m.renderedNote,
-			yoff:   m.viewport.YOffset(),
-			sel:    m.selIdx,
-			hoff:   m.hoff,
-			anchor: m.hist[m.histIdx].anchor,
+		e := histEntry{
+			path:       m.renderedPath,
+			note:       m.renderedNote,
+			yoff:       m.viewport.YOffset(),
+			sel:        m.selIdx,
+			hoff:       m.hoff,
+			anchor:     m.hist[m.histIdx].anchor,
+			anchorSlug: m.hist[m.histIdx].anchorSlug,
 		}
+		if m.sourceView && m.savedView != nil {
+			// The stop describes the rendered view, not the
+			// source scrolling over it (design B19).
+			e.yoff = m.savedView.yoff
+			e.sel = m.savedView.selIdx
+			e.hoff = m.savedView.hoff
+		}
+		m.hist[m.histIdx] = e
 	}
 }
 
@@ -782,21 +853,27 @@ func (m *pagerModel) remoteCache() *webCache {
 // openRemoteCmd loads a remote document (design B3): cache-first
 // unless bypass is set (reload). The command returns openDocMsg
 // on success, webLoadFailedMsg on failure, and webExternalMsg
-// when the target is HTML and no converter is configured.
+// when the target is HTML and no converter is configured. The
+// load is tracked for the status-bar spinner, and Esc cancels
+// it through its context (v1.10.0).
 func (m *pagerModel) openRemoteCmd(rawURL string, bypassCache bool) tea.Cmd {
 	cfg := m.common.cfg
 	cache := m.remoteCache()
-	return func() tea.Msg {
-		res := loadRemoteDocument(cfg, cache, rawURL, bypassCache)
+	ctx, cancel := context.WithCancel(context.Background())
+	l, tick := m.beginLoad(loadWeb, "Loading "+rawURL, cancel)
+	id := l.id
+	load := func() tea.Msg {
+		res := loadRemoteDocumentCtx(ctx, cfg, cache, rawURL, bypassCache)
 		switch {
 		case res.external != "":
-			return webExternalMsg{url: res.external}
+			return webExternalMsg{url: res.external, loadID: id}
 		case res.err != nil:
-			return webLoadFailedMsg{url: rawURL, err: res.err}
+			return webLoadFailedMsg{url: rawURL, err: res.err, loadID: id}
 		default:
-			return openDocMsg{md: res.md}
+			return openDocMsg{md: res.md, loadID: id}
 		}
 	}
+	return tea.Batch(tick, load)
 }
 
 // followWebLink follows an http(s) destination into the pager
@@ -950,14 +1027,29 @@ func (m *pagerModel) jumpToAnchor(slug string) (tea.Cmd, bool) {
 	if !ok {
 		return m.showStatusMessage(pagerStatusMessage{"No such anchor: #" + slug, true}), true
 	}
-	return m.jumpToLine(line)
+	return m.jumpToLine(line, slug)
+}
+
+// slugForLine is a heading line's anchor slug, for the exit
+// line's #fragment (design B20). Duplicate headings share a
+// slug family; the first slug naming the line is taken — the
+// fragment lands on the heading either way.
+func (m *pagerModel) slugForLine(line int) string {
+	best := ""
+	for slug, l := range m.anchors {
+		if l == line && (best == "" || slug < best) {
+			best = slug
+		}
+	}
+	return best
 }
 
 // jumpToLine scrolls to a rendered line and records the jump in
 // history as an anchor stop (design B6): the table-of-contents
 // panel follows entries through it, by line rather than slug, so
 // duplicate headings land on their own instance (design B1).
-func (m *pagerModel) jumpToLine(line int) (tea.Cmd, bool) {
+// slug names the stop's fragment for the exit line (B20).
+func (m *pagerModel) jumpToLine(line int, slug string) (tea.Cmd, bool) {
 	// A jump to the line already at the top of the page changes
 	// nothing and creates no stop (design B6).
 	if line == m.viewport.YOffset() {
@@ -965,7 +1057,7 @@ func (m *pagerModel) jumpToLine(line int) (tea.Cmd, bool) {
 	}
 	m.captureCurrentEntry()
 	m.hist = append(m.hist[:m.histIdx+1], histEntry{
-		path: m.renderedPath, note: m.renderedNote, yoff: line, sel: -1, hoff: m.hoff, anchor: true,
+		path: m.renderedPath, note: m.renderedNote, yoff: line, sel: -1, hoff: m.hoff, anchor: true, anchorSlug: slug,
 	})
 	m.histIdx++
 	m.trimHistory()
@@ -1009,11 +1101,11 @@ func (m *pagerModel) historyMove(dir int) (tea.Cmd, bool) {
 	}
 	restore := e
 	m.pendingRestore = &restore
+	m.restoreFromIdx = next - dir
 	if isRemoteURL(e.path) {
 		// A remote stop restores cache-first, else by fetch
 		// (design B3); a failure drops the stop (see
 		// handleWebLoadFailure).
-		m.restoreFromIdx = next - dir
 		return m.openRemoteCmd(e.path, false), true
 	}
 	return m.openFileCmd(e.path, e.note), true
@@ -1060,7 +1152,7 @@ func (m *pagerModel) openFileCmd(path, note string) tea.Cmd {
 	return func() tea.Msg {
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return errMsg{err}
+			return errMsg{err: err}
 		}
 		md.Body = string(data)
 		if info, err := os.Stat(path); err == nil {
@@ -1081,7 +1173,38 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 	yBefore := m.viewport.YOffset()
 
 	switch msg := msg.(type) {
+	case spinnerTickMsg:
+		// The loading spinner's next frame (v1.10.0).
+		return m, m.loads().tick(msg.id)
+
+	case errMsg:
+		// A failed render ends its loading state; the error
+		// itself is only logged, as before.
+		m.loads().end(msg.loadID)
+		return m, nil
+
 	case tea.KeyPressMsg:
+		// Esc during a load cancels it (v1.10.0), landing back
+		// where the reader was; it outranks the dismissals
+		// below because the spinner is what the status bar is
+		// showing while the load runs.
+		if msg.String() == keyEsc {
+			if cmd, ok := m.cancelCurrentLoad(); ok {
+				return m, cmd
+			}
+		}
+		if m.sourceView {
+			// View source (design B19): its own key set. A
+			// status message still dismisses first.
+			if (msg.String() == "q" || msg.String() == keyEsc) && m.state != pagerStateBrowse {
+				if msg.String() == keyEsc {
+					m.clearTextSelection()
+				}
+				m.state = pagerStateBrowse
+				return m, nil
+			}
+			return m, m.sourceViewKey(msg)
+		}
 		// Esc first dismisses a text selection, if one is active.
 		switch msg.String() {
 		case "q", keyEsc:
@@ -1176,6 +1299,13 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 			m.toggleTocPanel()
 			return m, nil
 
+		case "v":
+			// View source (design B19): toggle to the
+			// document's Markdown in original form. The
+			// toggle back is `v` or Esc in source view.
+			m.enterSourceView()
+			return m, nil
+
 		case "enter":
 			// With the walk in the table-of-contents panel,
 			// Enter follows the entry (design B1); otherwise
@@ -1234,11 +1364,24 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 	case contentRenderedMsg:
 		log.Info("content rendered", "state", m.state)
 
+		if m.loads().isCancelled(msg.loadID) {
+			// A render Esc cancelled (v1.10.0): the reader
+			// already landed back; the result is dropped.
+			return m, nil
+		}
+		m.loads().end(msg.loadID)
 		m.onContentRendered(msg)
 		cmds = append(cmds, m.watchFile)
 
 	// The pager followed a link to another local file
 	case openDocMsg:
+		if m.loads().isCancelled(msg.loadID) {
+			return m, nil
+		}
+		m.loads().end(msg.loadID)
+		m.exitSourceView()
+		prev := m.currentDocument
+		prevBase := m.remoteBase
 		m.currentDocument = msg.md
 		m.pendingRemoteResume = ""
 		if isRemoteURL(msg.md.localPath) {
@@ -1247,18 +1390,27 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 			m.remoteBase = ""
 		}
 		body := string(utils.RemoveFrontmatter([]byte(msg.md.Body)))
-		return m, renderWithGlamour(m, body)
+		return m, m.renderCmd(body, &prev, prevBase)
 
 	// A remote load failed (design B3): no navigation; the
 	// failure is reported, and a dead history or session stop is
 	// dropped where the load was a restore.
 	case webLoadFailedMsg:
+		if m.loads().isCancelled(msg.loadID) {
+			// Cancelled by Esc (v1.10.0): no error noise.
+			return m, nil
+		}
+		m.loads().end(msg.loadID)
 		return m, m.handleWebLoadFailure(msg)
 
 	// An HTML target was followed with no converter configured
 	// (design B3, Q12): the URL goes to the OS opener, as it did
 	// before B3.
 	case webExternalMsg:
+		if m.loads().isCancelled(msg.loadID) {
+			return m, nil
+		}
+		m.loads().end(msg.loadID)
 		if err := openExternal(msg.url); err != nil {
 			return m, m.showStatusMessage(pagerStatusMessage{"Cannot open " + msg.url, true})
 		}
@@ -1275,12 +1427,19 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 	// the prune below then clears a selection whose link left the
 	// page.
 	case tea.MouseClickMsg:
+		if m.sourceView {
+			// No links to follow in the source (design B19).
+			return m, nil
+		}
 		if msg.Button == tea.MouseLeft {
 			m.pressAt(msg.X, msg.Y)
 			return m, nil
 		}
 
 	case tea.MouseMotionMsg:
+		if m.sourceView {
+			return m, nil
+		}
 		if msg.Button == tea.MouseLeft {
 			m.dragTo(msg.X, msg.Y)
 			return m, nil
@@ -1295,6 +1454,9 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 		}
 
 	case tea.MouseReleaseMsg:
+		if m.sourceView {
+			return m, nil
+		}
 		if cmd, ok := m.releaseAt(msg.X, msg.Y); ok {
 			return m, cmd
 		}
@@ -1306,8 +1468,8 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 	case tea.MouseWheelMsg:
 		// The wheel over the open table-of-contents panel
 		// scrolls the panel alone (design B1); the text never
-		// moves.
-		if m.tocOpen() && msg.X < m.tocPanelWidth() {
+		// moves. The panel is hidden in source view (B19).
+		if !m.sourceView && m.tocOpen() && msg.X < m.tocPanelWidth() {
 			switch msg.Button {
 			case tea.MouseWheelDown, tea.MouseWheelRight:
 				m.scrollTocPanel(3)
@@ -1355,7 +1517,7 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 		// reader toggled it with `t`; the re-render below brings
 		// the fresh margin the rule reads.
 		m.tocResizeFollowsRule()
-		return m, renderWithGlamour(m, m.currentDocument.Body)
+		return m, m.renderCmd(m.currentDocument.Body, nil, "")
 
 	case statusMessageTimeoutMsg:
 		m.state = pagerStateBrowse
@@ -1368,22 +1530,27 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 	// off the page; the selection then clears (design F1). A key
 	// press other than the copy key, or a wheel scroll, likewise
 	// dismisses a text selection.
-	switch msg := msg.(type) {
-	case tea.KeyPressMsg:
-		if msg.String() != "y" {
-			m.clearTextSelection()
+	if !m.sourceView {
+		// In source view the scroll offset is the source's;
+		// pruning the rendered selection against it would
+		// destroy the position toggle-back restores (B19).
+		switch msg := msg.(type) {
+		case tea.KeyPressMsg:
+			if msg.String() != "y" {
+				m.clearTextSelection()
+			}
+			m.pruneSelection()
+			m.syncTocAfterScroll(yBefore)
+		case tea.MouseWheelMsg:
+			if !m.tsel.dragging {
+				m.clearTextSelection()
+			}
+			m.pruneSelection()
+			m.syncTocAfterScroll(yBefore)
+		case tea.MouseMsg:
+			m.pruneSelection()
+			m.syncTocAfterScroll(yBefore)
 		}
-		m.pruneSelection()
-		m.syncTocAfterScroll(yBefore)
-	case tea.MouseWheelMsg:
-		if !m.tsel.dragging {
-			m.clearTextSelection()
-		}
-		m.pruneSelection()
-		m.syncTocAfterScroll(yBefore)
-	case tea.MouseMsg:
-		m.pruneSelection()
-		m.syncTocAfterScroll(yBefore)
 	}
 
 	return m, tea.Batch(cmds...)
@@ -1450,6 +1617,34 @@ func (m pagerModel) statusBarView(b *strings.Builder) {
 	showStatusMessage := m.state == pagerStateStatusMessage
 	styles := m.common.styles
 
+	// The loading spinner (v1.10.0) wins the status bar while
+	// a load runs past its appearance delay: frame and label
+	// at the bar's left end, scroll percent and help kept.
+	if spin, ok := m.loads().spinnerText(time.Now()); ok {
+		percent := math.Max(minPercent, math.Min(maxPercent, m.viewport.ScrollPercent()))
+		scrollPercent := styles.statusBarScrollPosStyle(fmt.Sprintf(" %3.f%% ", percent*percentToStringMagnitude))
+		helpNote := styles.statusBarHelpStyle(" ? Help ")
+		note := truncate.StringWithTail(" "+spin+" ", uint(max(0, //nolint:gosec
+			m.common.width-
+				ansi.PrintableRuneWidth(scrollPercent)-
+				ansi.PrintableRuneWidth(helpNote),
+		)), ellipsis)
+		note = styles.statusBarNoteStyle(note)
+		padding := max(0,
+			m.common.width-
+				ansi.PrintableRuneWidth(note)-
+				ansi.PrintableRuneWidth(scrollPercent)-
+				ansi.PrintableRuneWidth(helpNote),
+		)
+		fmt.Fprintf(b, "%s%s%s%s",
+			note,
+			styles.statusBarNoteStyle(strings.Repeat(" ", padding)),
+			scrollPercent,
+			helpNote,
+		)
+		return
+	}
+
 	// Logo
 	logo := glowLogoView(m.common.styles)
 
@@ -1488,6 +1683,9 @@ func (m pagerModel) statusBarView(b *strings.Builder) {
 		// glowex: show the table-of-contents entry the walk is
 		// on (design B1), as the link note shows a selected link.
 		note = fmt.Sprintf("%d/%d  %s", m.tocSel+1, len(m.toc), m.toc[m.tocSel].text)
+	} else if m.sourceView {
+		// View source (design B19): the bar says so.
+		note = "[source] " + m.currentDocument.Note
 	} else if m.selIdx >= 0 && m.selIdx < len(m.links) {
 		// glowex: show the selected link's destination (design F2).
 		note = m.linkNote(logo, histHint, scrollPercent, helpNote)
@@ -1562,6 +1760,7 @@ func (m pagerModel) helpView() (s string) {
 	s += "mouse    wheel scrolls       " + "click   follow link" + "\n"
 	s += "drag     select text         " + "y       copy selection" + "\n"
 	s += "t        toc panel           " + "shift+wheel pan sideways" + "\n"
+	s += "v        view source         " + "esc      cancel loading" + "\n"
 
 	s = indent(s, 2)
 
@@ -1582,15 +1781,30 @@ func (m pagerModel) helpView() (s string) {
 
 // COMMANDS
 
-func renderWithGlamour(m pagerModel, md string) tea.Cmd {
-	return func() tea.Msg {
-		b, err := glamourRender(m, md)
+// renderCmd renders md through glamour as a tracked load
+// (v1.10.0): the status-bar spinner covers the render —
+// Mermaid substitution included — and Esc can cancel a
+// navigation render back to prevDoc, the document it replaces
+// (nil for a same-document render: resize, reload, first
+// paint). The render's copy of the model carries the load's
+// context, so cancelling kills its renderer subprocesses.
+func (m *pagerModel) renderCmd(md string, prevDoc *markdown, prevRemoteBase string) tea.Cmd {
+	ctx, cancel := context.WithCancel(context.Background())
+	l, tick := m.beginLoad(loadRender, "Rendering", cancel)
+	l.prevDoc = prevDoc
+	l.prevRemoteBase = prevRemoteBase
+	id := l.id
+	m.renderCtx = ctx
+	snapshot := *m
+	render := func() tea.Msg {
+		b, err := glamourRender(snapshot, md)
 		if err != nil {
 			log.Error("error rendering with Glamour", "error", err)
-			return errMsg{err}
+			return errMsg{err: err, loadID: id}
 		}
-		return contentRenderedMsg{content: b.content, links: b.links, anchors: b.anchors, headings: b.headings, margin: b.margin, width: m.viewport.Width()}
+		return contentRenderedMsg{content: b.content, links: b.links, anchors: b.anchors, headings: b.headings, margin: b.margin, width: snapshot.viewport.Width(), loadID: id}
 	}
+	return tea.Batch(tick, render)
 }
 
 // centredIndent returns the left indent that centres a textWidth-wide

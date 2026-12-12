@@ -81,9 +81,9 @@ func resizeTocPager(t *testing.T, m pagerModel, w, h int) pagerModel {
 	if cmd == nil {
 		t.Fatal("resize produced no render command")
 	}
-	msg, ok := cmd().(contentRenderedMsg)
+	msg, ok := runCmd(t, cmd).(contentRenderedMsg)
 	if !ok {
-		t.Fatalf("resize render produced %T", cmd())
+		t.Fatalf("resize render produced %T", msg)
 	}
 	m, _ = m.update(msg)
 	return m

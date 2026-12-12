@@ -28,7 +28,7 @@ import (
 // returned document, are recorded in m.mermaidArt.
 func (m *pagerModel) substituteMermaidDiagrams(markdown string) string {
 	m.mermaidArt = nil
-	if m.common.cfg.MermaidRenderer == "" {
+	if strings.TrimSpace(m.common.cfg.MermaidRenderer) == "" {
 		return markdown
 	}
 	if !strings.Contains(strings.ToLower(markdown), "mermaid") {
@@ -126,11 +126,37 @@ func fenceFor(art string) string {
 	return "```"
 }
 
+// mermaidArgv resolves the configured renderer value to the
+// argv to run (v1.10.0): a bare program — one word — keeps the
+// legacy invocation, glowex appending figurehead's
+// `convert --color never`, so existing bare-path configs keep
+// working; a command line with arguments runs verbatim, so
+// `figurehead convert --color never` in the config does exactly
+// what it says, and any other renderer can carry its own flags.
+func mermaidArgv(renderer string) ([]string, error) {
+	argv, err := splitCommandLine(renderer)
+	if err != nil {
+		return nil, err
+	}
+	if len(argv) == 1 {
+		argv = append(argv, "convert", "--color", "never")
+	}
+	return argv, nil
+}
+
 // renderMermaidDiagram runs the configured renderer on one
-// diagram's source, with a content-hash cache. The second result
-// is false when the diagram should be shown as source instead.
+// diagram's source, with a content-hash cache keyed by the
+// full command string and the source. The second result is
+// false when the diagram should be shown as source instead.
+// The run is bounded by mermaid_renderer_timeout and by the
+// render's context, which Esc cancels (v1.10.0).
 func (m *pagerModel) renderMermaidDiagram(src string) (string, bool) {
 	renderer := m.common.cfg.MermaidRenderer
+	argv, err := mermaidArgv(renderer)
+	if err != nil || len(argv) == 0 {
+		log.Debug("mermaid renderer command line invalid; keeping source", "err", err)
+		return "", false
+	}
 	keyMaterial := renderer + "\x00" + src
 	sum := sha256.Sum256([]byte(keyMaterial))
 	cacheFile := ""
@@ -141,9 +167,14 @@ func (m *pagerModel) renderMermaidDiagram(src string) (string, bool) {
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	parent := m.renderCtx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, rendererTimeout(m.common.cfg.MermaidRendererTimeout))
 	defer cancel()
-	cmd := exec.CommandContext(ctx, renderer, "convert", "--color", "never")
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // the renderer is the user's own configured command
+	cmd.WaitDelay = time.Second                           // grandchildren holding stdout must not outwait the timeout
 	cmd.Stdin = strings.NewReader(src)
 	out, err := cmd.Output()
 	if err != nil {

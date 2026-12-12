@@ -478,7 +478,7 @@ func TestWebFileLinkFromRemoteIsInert(t *testing.T) {
 		// runs — against the server, which 404s — and fails
 		// there. Neither reaches the local file.
 		if cmd != nil && dest != "file://"+secret {
-			if failed, isFail := cmd().(webLoadFailedMsg); isFail {
+			if failed, isFail := runCmd(t, cmd).(webLoadFailedMsg); isFail {
 				m, _ = m.update(failed)
 			} else {
 				t.Fatalf("follow of %q produced a non-failure message", dest)
@@ -524,7 +524,7 @@ func TestWebFollowFailureNoNavigation(t *testing.T) {
 	if !ok || cmd == nil {
 		t.Fatal("the follow was not consumed as a load command")
 	}
-	msg := cmd()
+	msg := runCmd(t, cmd)
 	failed, isFail := msg.(webLoadFailedMsg)
 	if !isFail {
 		t.Fatalf("command produced %T, want webLoadFailedMsg", msg)
@@ -553,7 +553,7 @@ func TestWebHistoryRestoreFailureDropsStop(t *testing.T) {
 	if !ok || cmd == nil {
 		t.Fatal("historyMove to a remote stop produced no load command")
 	}
-	msg := cmd()
+	msg := runCmd(t, cmd)
 	failed, isFail := msg.(webLoadFailedMsg)
 	if !isFail {
 		t.Fatalf("command produced %T, want webLoadFailedMsg", msg)
@@ -613,7 +613,7 @@ func TestWebRemoteStopSurvivesSessionAndRestoresFromCache(t *testing.T) {
 	// With the server down, the stop restores from the disk
 	// cache.
 	srv.Close()
-	msg := m.openRemoteCmd(page, false)()
+	msg := runCmd(t, m.openRemoteCmd(page, false))
 	open, isOpen := msg.(openDocMsg)
 	if !isOpen {
 		t.Fatalf("restore produced %T, want openDocMsg (from cache)", msg)
@@ -646,7 +646,7 @@ func TestWebResumeFailureDropsStopAndFallsToNext(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("the resume failure produced no follow-up load")
 	}
-	msg := cmd()
+	msg := runCmd(t, cmd)
 	open, isOpen := msg.(openDocMsg)
 	if !isOpen {
 		t.Fatalf("follow-up produced %T, want openDocMsg for the surviving stop", msg)

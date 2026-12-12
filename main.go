@@ -29,7 +29,7 @@ import (
 
 var (
 	// Version as provided by goreleaser; the source default identifies a
-	// build from source as glowex 1.9.2 (semantic versioning — release
+	// build from source as glowex 1.9.3 (semantic versioning — release
 	// tooling may override this via ldflags).
 	Version = "1.9.3"
 	// CommitSHA as provided by goreleaser.
@@ -47,7 +47,10 @@ var (
 	historySize      int
 	resume           bool
 	mermaidRenderer  string
+	mermaidTimeout   int
 	htmlConverter    string
+	htmlConvTimeout  int
+	printLocOnExit   bool
 	webCache         string
 	panStep          int
 	panIndicatorR    string
@@ -186,7 +189,10 @@ func validateOptions(cmd *cobra.Command) error {
 	historySize = viper.GetInt("history_size")
 	resume = viper.GetBool("resume")
 	mermaidRenderer = viper.GetString("mermaid_renderer")
+	mermaidTimeout = viper.GetInt("mermaid_renderer_timeout")
 	htmlConverter = viper.GetString("html_converter")
+	htmlConvTimeout = viper.GetInt("html_converter_timeout")
+	printLocOnExit = viper.GetBool("print_location_on_exit")
 	webCache = viper.GetString("web_cache")
 	panStep = viper.GetInt("pan_step")
 	panIndicatorR = viper.GetString("pan_indicator_right")
@@ -327,6 +333,11 @@ func executeCLI(cmd *cobra.Command, src *source, w io.Writer) error {
 		return fmt.Errorf("unable to read from reader: %w", err)
 	}
 
+	// The TUI receives the input as piped, frontmatter and all,
+	// so view source shows it whole (design B19); the render
+	// strips frontmatter itself. The print path below renders
+	// the stripped form, as before.
+	raw := string(b)
 	b = utils.RemoveFrontmatter(b)
 
 	// render
@@ -387,7 +398,7 @@ func executeCLI(cmd *cobra.Command, src *source, w io.Writer) error {
 		if !isURL(src.URL) {
 			path = src.URL
 		}
-		return runTUI(path, content)
+		return runTUI(path, raw)
 	default:
 		if _, err = fmt.Fprint(w, out); err != nil {
 			return fmt.Errorf("unable to write to writer: %w", err)
@@ -436,7 +447,10 @@ func runTUI(path string, content string) error {
 		cfg.WebCacheDir = filepath.Join(cacheBase, "glow", "web-cache")
 	}
 	cfg.MermaidRenderer = mermaidRenderer
+	cfg.MermaidRendererTimeout = mermaidTimeout
 	cfg.HTMLConverter = htmlConverter
+	cfg.HTMLConverterTimeout = htmlConvTimeout
+	cfg.PrintLocationOnExit = printLocOnExit
 	cfg.WebCache = webCache
 	cfg.UserAgent = "glowex/" + Version
 	cfg.PanStep = panStep
@@ -448,9 +462,16 @@ func runTUI(path string, content string) error {
 
 	// Run Bubble Tea program
 	prog, cleanup := ui.NewProgram(cfg, content)
-	defer cleanup()
-	if _, err := prog.Run(); err != nil {
+	finalModel, err := prog.Run()
+	// Restore the terminal before printing anything: the exit
+	// line (design B20) must land in the scrollback after the
+	// TUI tears down, ready to copy and paste.
+	cleanup()
+	if err != nil {
 		return fmt.Errorf("unable to run tui program: %w", err)
+	}
+	if loc := ui.FinalLocation(finalModel); loc != "" {
+		fmt.Println(loc)
 	}
 
 	return nil
@@ -519,6 +540,9 @@ func init() {
 	viper.SetDefault("history_size", 100)
 	viper.SetDefault("resume", true)
 	viper.SetDefault("mermaid_renderer", "figurehead")
+	viper.SetDefault("mermaid_renderer_timeout", 15)
+	viper.SetDefault("html_converter_timeout", 15)
+	viper.SetDefault("print_location_on_exit", true)
 	viper.SetDefault("web_cache", "disk")
 	viper.SetDefault("pan_step", 8)
 	viper.SetDefault("pan_indicator_right", " >")
